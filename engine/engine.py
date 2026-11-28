@@ -655,10 +655,17 @@ def claude(system, user, max_tokens=4000):
     msg = client.messages.create(model=MODEL, max_tokens=max_tokens, system=system,
                                  messages=[{'role': 'user', 'content': user}])
     text = ''.join(b.text for b in msg.content if getattr(b, 'type', '') == 'text')
-    m = re.search(r'\{.*\}', text, re.S)
-    if not m:
-        raise RuntimeError('Claude returned no JSON: ' + text[:200])
-    return json.loads(m.group(0))
+    # take the first complete JSON object and ignore anything after it: the model sometimes adds a
+    # note, or a second object, after the answer, and a greedy first-{-to-last-} grab then fails to parse
+    dec = json.JSONDecoder()
+    for m in re.finditer(r'\{', text):
+        try:
+            obj, _ = dec.raw_decode(text, m.start())
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    raise RuntimeError('Claude returned no JSON: ' + text[:200])
 
 
 CLIP_MIN, CLIP_MAX = 20.0, 90.0          # finished length, after every cut has been made
