@@ -276,6 +276,8 @@
   }
   function curMode() { return (document.querySelector('input[name="mode"]:checked') || {}).value || 'clips'; }
   function solo(m) { return m === 'camera' || m === 'titles'; }   // one video, no call recording to go with it
+  // a NEW STYLES card that rides on talking-to-camera says which look it is: gfx, paper or epic ('' for everything else)
+  function curLook() { var r = document.querySelector('input[name="mode"]:checked'); return (r && r.dataset.look) || ''; }
   function gateUpload() {
     $('upload-btn').disabled = !(files.video && (files.audio || solo(curMode())));
   }
@@ -337,7 +339,8 @@
     if (mode === 'clips' && holo) { save('mda_super_seen', 1); holo.classList.add('seen'); }
     var zoom = (mode === 'clips' || mode === 'camera') && $('zoom').checked; save('mda_zoom', zoom ? 1 : 0);
     var nm = (document.querySelector('input[name="nm"]:checked') || {}).value || 'bleep'; save('mda_namemode', nm);
-    var cap = (document.querySelector('input[name="cap"]:checked') || {}).value || 'on'; save('mda_captions', cap);
+    var look = curLook(); save('mda_look', look);
+    var cap = look || (document.querySelector('input[name="cap"]:checked') || {}).value || 'on'; if (!look) save('mda_captions', cap);
     if (cap === 'paper') cap = 'paper:' + paperSpec();        // Paper Collage carries its colours with it
     if (cap === 'epic') cap = 'epic:' + epicSpec();           // Epic carries its accent colour
     islandUploading();                         // fly straight to the island; its bar carries the upload
@@ -396,7 +399,7 @@
     document.querySelectorAll('.pp-sw').forEach(function (b) { b.classList.toggle('on', b.dataset.pal === paperPick); b.setAttribute('aria-checked', b.dataset.pal === paperPick ? 'true' : 'false'); });
   }
   function syncPaper() {
-    var look = curMode() === 'camera' ? (document.querySelector('input[name="cap"]:checked') || {}).value : '';
+    var look = curLook();
     $('paper-pick').classList.toggle('hidden', look !== 'paper');
     $('epic-pick').classList.toggle('hidden', look !== 'epic');
     // the collage pins you in place and Epic never zooms on you, so there is no punch-in to choose
@@ -440,7 +443,7 @@
     var m = curMode();
     $('zoom-switch').classList.toggle('hidden', m === 'sync' || m === 'titles');   // an already-cut video is never zoomed
     $('nm-block').classList.toggle('hidden', m !== 'clips');
-    $('cap-block').classList.toggle('hidden', m !== 'camera'); syncPaper();
+    $('cap-block').classList.toggle('hidden', m !== 'camera' || !!curLook()); syncPaper();   // captions on/off is the plain cut's choice; a look brings its own
     $('drop-audio').classList.toggle('hidden', solo(m));
     var zc = document.querySelector('.zoom-copy');
     if (zc && ZOOM_COPY_CALL) zc.innerHTML = m === 'camera' ? ZOOM_COPY_CAM : ZOOM_COPY_CALL;
@@ -450,7 +453,10 @@
     gateUpload();
   }
   (function () {
-    var m = load('mda_mode'); var r = m && document.querySelector('input[name="mode"][value="' + m + '"]'); if (r) r.checked = true;
+    var m = load('mda_mode'), lk = load('mda_look');
+    var r = (m === 'camera' && /^(gfx|paper|epic)$/.test(lk)) ? document.querySelector('input[name="mode"][data-look="' + lk + '"]')
+      : (/^[a-z]+$/.test(m || '') ? document.querySelector('input[name="mode"][value="' + m + '"]:not([data-look])') : null);
+    if (r) r.checked = true;
     $('zoom').checked = !!load('mda_zoom');
     var n = load('mda_namemode'); var nr = n && document.querySelector('input[name="nm"][value="' + n + '"]'); if (nr) nr.checked = true;
     var cp = load('mda_captions'); var cr = cp && document.querySelector('input[name="cap"][value="' + cp + '"]'); if (cr) cr.checked = true;

@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Pixelify+Sans:wght@500;700&family=Poppins:wght@700&family=Montserrat:wght@800&family=Bebas+Neue&family=Anton&family=Oswald:wght@700&family=Bangers&family=Luckiest+Guy&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="theme.css?v=3">
-<link rel="stylesheet" href="style.css?v=30">
+<link rel="stylesheet" href="style.css?v=31">
 <link rel="stylesheet" href="scene.css">
 </head>
 <body>
@@ -147,31 +147,16 @@
           <div class="pct" id="pct-audio"></div>
         </div>
       </div>
-      <div class="mode-switch" id="mode-switch" role="radiogroup" aria-label="What do you want back">
-        <div class="mode-title">WHAT DO YOU WANT BACK?</div>
+      <div class="mode-switch" id="mode-switch" role="radiogroup" aria-label="How do you want your video back">
+        <div class="mode-title">HOW DO YOU WANT YOUR VIDEO BACK?</div>
         <label class="mode-opt holo"><input type="radio" name="mode" value="clips" checked><span class="holo-face"><span class="holo-shine"></span><b>✦ NEW SUPER EDITOR LOGIC <i class="beta">BETA</i> ✦</b><small>Knows the script. We find where you are in the call — Discovery, The Close, Confirm Affordability — cut the Reels around those moments, label them on screen live-call style, and you still get the whole video with the clean call audio.</small></span></label>
         <label class="mode-opt"><input type="radio" name="mode" value="sync"><span><b>SYNCED FULL VIDEO ONLY</b><small>No clips. Just your video with the call audio synced, ready to edit yourself.</small></span></label>
         <label class="mode-opt"><input type="radio" name="mode" value="camera"><span><b>SPEAKING TO YOUR AUDIENCE</b><small>No client — just you talking to the camera. We cut the retakes, flubs and dead air; your last take always wins.</small></span></label>
-        <label class="mode-opt"><input type="radio" name="mode" value="titles"><span><b>CAPTIONS + TITLE <i class="beta">NEW</i></b><small>Already cut your video? Upload it as it is. We add title pills that teach the lesson on mute and word-by-word captions — nothing gets cut, zoomed or changed.</small></span></label>
       </div>
-      <label class="note-label">CALL NAME <small>(optional — becomes this call's folder name in your Drive)</small><input id="note" maxlength="200" placeholder="e.g. Facebook lead, closed on the 2nd call"></label>
-      <label class="zoom-pad" id="zoom-switch">
-        <input type="checkbox" id="zoom">
-        <span class="zoom-head">
-          <span class="zoom-title">🎬 ZOOM WHILE YOU TALK</span>
-          <span class="tag">NEW</span>
-        </span>
-        <span class="zoom-lever" aria-hidden="true">
-          <span class="zoom-ghost off">OFF</span>
-          <span class="zoom-ghost on">ON</span>
-          <span class="zoom-knob"><b class="k-off">OFF</b><b class="k-on">ON</b></span>
-        </span>
-        <small class="zoom-copy">The camera pushes in while <b>you</b> talk and pulls back out for the client. It keeps people watching longer.<br><span class="zoom-tip">⚠ WEAR HEADPHONES — so the client isn't coming out of your phone speaker.</span></small>
-      </label>
-      <div id="cap-block" class="hidden">
-        <label>WHAT GOES ON YOUR VIDEO</label>
-        <label class="mode-opt gfx-opt"><input type="radio" name="cap" value="gfx"><span><b>✨ GRAPHICS BOX <i class="beta">NEW</i></b><small>Animated boxes above your head spell out your point as you say it — checklists that tick, big headline words, your comment keyword. No captions burned in, so there's room for your own. Leave clear space above your head when you film.</small></span></label>
-        <label class="mode-opt gfx-opt"><input type="radio" name="cap" value="paper"><span><b>✂️ PAPER COLLAGE <i class="beta">NEW</i></b><small>You become a cut-out sticker on cardboard. A torn-paper collage above your head acts out what you say, with handwritten captions, taped notes and paper sounds. Pick your colours below. Face the camera so we can cut you out.</small></span></label>
+      <div class="mode-switch styles" id="style-switch" role="radiogroup" aria-label="New styles">
+        <div class="mode-title">✨ NEW STYLES <small>one video of just you — no call recording</small></div>
+        <label class="mode-opt style-card"><input type="radio" name="mode" value="camera" data-look="gfx"><span class="sc-thumb"><img src="assets/styles/gfx.jpg" width="108" height="192" alt="" loading="lazy"></span><span class="sc-body"><b>✨ GRAPHICS BOX <i class="beta">NEW</i></b><small>Animated boxes above your head spell out your point as you say it — checklists that tick, big headline words, your comment keyword. We cut your retakes and dead air too.</small><span class="sc-need"><i>YOU NEED</i>You talking to the camera, with clear space above your head. Up to 3 minutes.</span></span></label>
+        <label class="mode-opt style-card"><input type="radio" name="mode" value="camera" data-look="paper"><span class="sc-thumb"><img src="assets/styles/paper.jpg" width="108" height="192" alt="" loading="lazy"></span><span class="sc-body"><b>✂️ PAPER COLLAGE <i class="beta">NEW</i></b><small>You become a cut-out sticker on cardboard. A torn-paper collage acts out what you say, with handwritten captions, taped notes and paper sounds. You pick the colours.</small><span class="sc-need"><i>YOU NEED</i>You talking to the camera, face and shoulders in the shot, looking at the lens. Up to 2½ minutes.</span></span></label>
         <div id="paper-pick" class="hidden">
           <label>PAPER COLOURS <small>(match the look of your page)</small></label>
           <div class="pp-wrap">
@@ -191,7 +176,7 @@
             </div>
           </div>
         </div>
-        <label class="mode-opt gfx-opt"><input type="radio" name="cap" value="epic"><span><b>🎬 EPIC <i class="beta">NEW</i></b><small>The cinematic one. You sit in a rounded frame on black, your own words become big magazine-style titles, and the picture cuts away to film footage that shows what you're saying, then closes on your name. Made for a slow music track — add it in Instagram. Pick your accent colour below.</small></span></label>
+        <label class="mode-opt style-card"><input type="radio" name="mode" value="camera" data-look="epic"><span class="sc-thumb"><img src="assets/styles/epic.jpg" width="108" height="192" alt="" loading="lazy"></span><span class="sc-body"><b>🎬 EPIC <i class="beta">NEW</i></b><small>The cinematic one. A rounded frame on black, your own words as big magazine titles, film footage that shows what you're saying, and your name to close. You pick the accent colour.</small><span class="sc-need"><i>YOU NEED</i>You talking to the camera, telling a story or teaching a point. Up to 2½ minutes. Add a slow music track in Instagram before you post.</span></span></label>
         <div id="epic-pick" class="hidden">
           <label>ACCENT COLOUR <small>(the one colour beside white)</small></label>
           <div class="pp-wrap">
@@ -209,6 +194,24 @@
             </div>
           </div>
         </div>
+        <label class="mode-opt style-card"><input type="radio" name="mode" value="titles"><span class="sc-thumb"><img src="assets/styles/titles.jpg" width="108" height="192" alt="" loading="lazy"></span><span class="sc-body"><b>💬 CAPTIONS + TITLE <i class="beta">NEW</i></b><small>Already edited your video? We add title pills that teach the lesson on mute and word-by-word captions. Nothing gets cut, zoomed or changed.</small><span class="sc-need"><i>YOU NEED</i>One finished video, exactly as you want it posted. 5 seconds to 20 minutes.</span></span></label>
+      </div>
+      <label class="note-label">CALL NAME <small>(optional — becomes this call's folder name in your Drive)</small><input id="note" maxlength="200" placeholder="e.g. Facebook lead, closed on the 2nd call"></label>
+      <label class="zoom-pad" id="zoom-switch">
+        <input type="checkbox" id="zoom">
+        <span class="zoom-head">
+          <span class="zoom-title">🎬 ZOOM WHILE YOU TALK</span>
+          <span class="tag">NEW</span>
+        </span>
+        <span class="zoom-lever" aria-hidden="true">
+          <span class="zoom-ghost off">OFF</span>
+          <span class="zoom-ghost on">ON</span>
+          <span class="zoom-knob"><b class="k-off">OFF</b><b class="k-on">ON</b></span>
+        </span>
+        <small class="zoom-copy">The camera pushes in while <b>you</b> talk and pulls back out for the client. It keeps people watching longer.<br><span class="zoom-tip">⚠ WEAR HEADPHONES — so the client isn't coming out of your phone speaker.</span></small>
+      </label>
+      <div id="cap-block" class="hidden">
+        <label>CAPTIONS</label>
         <div class="nm-row">
           <label class="mode-opt"><input type="radio" name="cap" value="on" checked><span><b>💬 CAPTIONS ON</b><small>Word-by-word captions in your saved style — ready to post.</small></span></label>
           <label class="mode-opt"><input type="radio" name="cap" value="off"><span><b>🎞 CAPTIONS OFF</b><small>Clean cut only — you add captions yourself later.</small></span></label>
@@ -388,7 +391,7 @@
         <div class="pu"><span class="pu-ico">📣</span><div><b>COACH CALLOUTS</b><p>A long silence after the closing question drops "Do Not Rush &amp; Remain In Control". More callouts are coming as we add them.</p></div></div>
         <div class="pu"><span class="pu-ico">🔒</span><div><b>THE APP IS LOCKED</b><p>Social, bank and routing numbers live in the application section, and no clip can ever be cut from it — on top of the usual compliance scrub.</p></div></div>
         <div class="pu"><span class="pu-ico">🪝</span><div><b>SMARTER HOOKS &amp; CAPTIONS</b><p>The hook writer knows which part of the call it's looking at, so "Prospect tries to bounce during the close" beats a generic line.</p></div></div>
-        <div class="pu"><span class="pu-ico">⚡</span><div><b>ALWAYS ON</b><p>Pick NEW SUPER EDITOR LOGIC at the top of "What do you want back?" — it replaced Clips + Synced Full Video and Specific Section. You still get the full call video with clean audio.</p></div></div>
+        <div class="pu"><span class="pu-ico">⚡</span><div><b>ALWAYS ON</b><p>Pick NEW SUPER EDITOR LOGIC at the top of "How do you want your video back?" — it replaced Clips + Synced Full Video and Specific Section. You still get the full call video with clean audio.</p></div></div>
       </div>
       <p class="g-note">It's a beta: if a card lands on the wrong moment or a section gets missed, tell us with the <b>SUGGEST</b> button and we'll teach it.</p>
 
@@ -549,6 +552,6 @@ window.mdaMaint = function () {
 };
 window.mdaMaint();
 </script>
-<script src="app.js?v=27"></script>
+<script src="app.js?v=28"></script>
 </body>
 </html>

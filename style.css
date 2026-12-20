@@ -853,3 +853,29 @@ body.on-island .team-board { display: none; }
 .maint-title { font-family: var(--font-pixel); font-size: 22px; color: #ffcc1a; letter-spacing: 2px; margin-bottom: 16px; text-shadow: 0 3px 0 #0a1c52; }
 .maint-card p { font-size: 20px; line-height: 1.45; margin: 0 0 10px; }
 .maint-card .maint-sub { font-size: 16px; color: #c9d6f2; margin: 0; }
+
+/* NEW STYLES: a gallery under the three classic choices. Each card is one more answer to the same question. */
+.mode-switch.styles { margin-top: 12px; border-color: var(--gold); }
+.mode-title small { font-family: var(--font-body); font-size: 14px; letter-spacing: 0; color: var(--text-dim); margin-left: 8px; text-transform: none; }
+.style-card { align-items: center; padding: 10px 12px; }
+.style-card:last-child { margin-bottom: 0; }
+.style-card > input { align-self: flex-start; margin-top: 6px; }
+.sc-thumb { flex: none; width: 108px; aspect-ratio: 9 / 16; border-radius: 9px; overflow: hidden; background: #000; border: 3px solid rgba(255,255,255,.35); box-shadow: 0 4px 0 rgba(0,0,0,.35); }
+.sc-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.style-card:has(input:checked) .sc-thumb { border-color: var(--gold); }
+.sc-body { flex: 1; min-width: 0; }
+.sc-need { display: block; margin-top: 9px; padding: 7px 10px; font-size: 15px; line-height: 1.35; color: var(--text); background: rgba(255,204,26,.10); border-left: 3px solid var(--gold); border-radius: 0 6px 6px 0; }
+.sc-need i { display: block; font-family: var(--font-pixel); font-style: normal; font-size: 7px; letter-spacing: 1px; color: var(--gold); margin-bottom: 4px; }
+.mode-switch.styles #paper-pick, .mode-switch.styles #epic-pick { margin: -2px 0 12px; }
+.mode-switch.styles #paper-pick > label, .mode-switch.styles #epic-pick > label { color: var(--gold); text-shadow: none; margin: 4px 0 8px; }
+/* phones: the picture sits top-left with the words wrapping round it, and "you need" runs full width underneath */
+@media (max-width: 600px) {
+  .mode-opt.style-card { display: block; position: relative; padding: 10px; overflow: hidden; }
+  .style-card > input { position: absolute; right: 10px; top: 10px; margin: 0; }
+  .sc-thumb { float: left; width: 92px; margin: 0 12px 6px 0; }
+  .sc-body { display: block; }
+  .style-card b { padding-right: 30px; line-height: 1.5; }
+  .mode-opt.style-card small { font-size: 15px; }
+  .sc-need { clear: both; }
+  .mode-title small { display: block; margin: 5px 0 0; }
+}
