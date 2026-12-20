@@ -12,6 +12,11 @@ config keys:
   cut_spans               [[s,e],...] audio-time spans whose words are removed entirely
   gap_max, gap_pad        dead-air trimming (default 0.5 / 0.15)
   cut_fillers             remove um/uh, stutters, and clearly-filler "like" / "you know" (default True)
+  crf                     x264 quality (default 20); a cut that will be encoded again afterwards asks for better
+  as_delivered            Captions and Title mode: the video is already cut. Nothing is trimmed, zoomed,
+                          cropped or re-levelled - the whole file plays through with text on top.
+                          `cards` are the title pills (they may start at 0), `bleep_spans` [[s,e],...] are
+                          toned out and starred in the captions.
 Returns {"out", "duration", "caption_text", "bleeps", "cuts", "picked", "fillers", "redacted", "tightened"}
 (the last four describe what the edit actually did, for the clip sheet PDF).
 """
@@ -159,6 +164,49 @@ def _pcm(path, start, dur, sr):
     r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{max(0, start):.3f}', '-t', f'{dur:.3f}', '-i', path,
                         '-vn', '-ac', '1', '-ar', str(sr), '-f', 'f32le', '-'], capture_output=True, check=True).stdout
     return np.frombuffer(r, np.float32).copy()
+
+
+def _ass_em_scale(font_name):
+    """libass sizes a face by its OS/2 win ascent + descent, not by its em square, so an ASS
+    Fontsize of 100 draws glyphs well under 100 px tall. This is the factor between the two
+    (about 0.57 for Poppins): real em pixels = Fontsize * factor."""
+    try:
+        import struct
+        data = open(_font_file(font_name), 'rb').read()
+        n = struct.unpack('>H', data[4:6])[0]
+        tabs = {data[12 + 16 * i:16 + 16 * i]: struct.unpack('>I', data[20 + 16 * i:24 + 16 * i])[0] for i in range(n)}
+        upm = struct.unpack('>H', data[tabs[b'head'] + 18:tabs[b'head'] + 20])[0]
+        wa, wd = struct.unpack('>HH', data[tabs[b'OS/2'] + 74:tabs[b'OS/2'] + 78])
+        if upm and wa + wd > 0:
+            return upm / float(wa + wd)
+    except Exception:
+        pass
+    return 0.6
+
+
+def _stack(meas, text, maxw, max_lines=3):
+    """Break a title into stacked pill lines: as few lines as fit, each as even as possible, and
+    never one long line when two short ones read better (3+ words always stack)."""
+    ws = str(text).split()
+    if len(ws) < 3 and meas(' '.join(ws)) <= maxw:
+        return [' '.join(ws)]
+    import itertools
+    best = None
+    for k in range(2, max_lines + 1):
+        if k > len(ws):
+            break
+        for cuts in itertools.combinations(range(1, len(ws)), k - 1):
+            edges = (0,) + cuts + (len(ws),)
+            lines = [' '.join(ws[a:b]) for a, b in zip(edges, edges[1:])]
+            widths = [meas(ln) for ln in lines]
+            if max(widths) > maxw:
+                continue
+            score = (k, max(widths) - min(widths))
+            if best is None or score < best[0]:
+                best = (score, lines)
+        if best:
+            break
+    return best[1] if best else _wrap(meas, ' '.join(ws), maxw)
 
 
 def _clean(s):
@@ -337,18 +385,28 @@ def _render(cfg, out_path, tmp):
     words = words_in_range(cfg['transcript'], cfg['start'], cfg['end'])
     if not words:
         raise ValueError('no words in clip range')
-    mark_words(words, cfg.get('bleep_words', []), cfg.get('cut_spans', []), cfg.get('cut_fillers', True),
-               name_mode=cfg.get('name_mode', 'bleep'))
+    as_is = bool(cfg.get('as_delivered'))    # Captions and Title: text on top, the video itself untouched
+    if as_is:
+        bspans = cfg.get('bleep_spans') or []
+        for w in words:
+            w['bleep'] = any(bs[0] <= (w['s'] + w['e']) / 2 <= bs[1] for bs in bspans)   # the word itself, not its neighbour
+            # an "um" stays in the audio (nothing is cut here) - it just does not earn a caption
+            w['cut'] = (not w['bleep']) and _wkey(w['w']) in FILLERS
+            w['why'] = 'filler' if w['cut'] else ''
+        plan = ([[float(cfg['start']), float(cfg['end'])]], 0.0, {'tightened': 0, 'kept_pauses': 0})
+    else:
+        mark_words(words, cfg.get('bleep_words', []), cfg.get('cut_spans', []), cfg.get('cut_fillers', True),
+                   name_mode=cfg.get('name_mode', 'bleep'))
 
-    # ---- keep-segments: drop cut words, tighten dead air, leave the pauses that do work
-    gap_max, pad = cfg.get('gap_max', 0.5), cfg.get('gap_pad', 0.15)
-    plan = plan_segments(words, cfg['start'], cfg['end'], gap_max, pad)
+        # ---- keep-segments: drop cut words, tighten dead air, leave the pauses that do work
+        gap_max, pad = cfg.get('gap_max', 0.5), cfg.get('gap_pad', 0.15)
+        plan = plan_segments(words, cfg['start'], cfg['end'], gap_max, pad)
     if plan is None:
         raise ValueError('clip has too few words left after redaction')
     segs, _, stats = plan
     tightened, kept_pauses = stats['tightened'], stats['kept_pauses']
     # counts for the clip sheet, taken before `words` is narrowed to the survivors
-    n_filler = sum(1 for w in words if w['cut'] and w.get('why') == 'filler')
+    n_filler = 0 if as_is else sum(1 for w in words if w['cut'] and w.get('why') == 'filler')
     n_redact = sum(1 for w in words if w['cut'] and w.get('why') in ('redaction', 'name'))
     words = [w for w in words if not w['cut']]
     A0 = segs[0][0]
@@ -357,6 +415,8 @@ def _render(cfg, out_path, tmp):
     # ---- refine sync offset locally (handles slow drift on long calls)
     off = cfg['offset']
     try:
+        if as_is:
+            raise RuntimeError('one file, nothing to line up')
         from scipy.signal import correlate
         W = min(20.0, A1 - A0)
         ca = _pcm(cfg['audio'], A0, W, 8000)
@@ -365,7 +425,8 @@ def _render(cfg, out_path, tmp):
             c = correlate(va - va.mean(), ca - ca.mean(), mode='valid')
             off = off - 1.0 + np.argmax(c) / 8000
     except Exception as ex:
-        print('offset refine skipped:', ex)
+        if not as_is:
+            print('offset refine skipped:', ex)
 
     # ---- snap every cut to the frame grid so audio and video stay the same length
     segs = [[A0 + round((s0 - A0) * FPS) / FPS, A0 + round((e0 - A0) * FPS) / FPS] for s0, e0 in segs]
@@ -382,8 +443,8 @@ def _render(cfg, out_path, tmp):
         return acc
 
     # ---- call audio for this clip only, with bleeps
-    aud = _pcm(cfg['audio'], A0, A1 - A0, SR)
-    for w in words:
+    aud = np.zeros(0, np.float32) if as_is else _pcm(cfg['audio'], A0, A1 - A0, SR)
+    for w in ([] if as_is else words):
         if w['bleep']:
             i0, i1 = max(0, int((w['s'] - 0.04 - A0) * SR)), min(len(aud), int((w['e'] + 0.04 - A0) * SR))
             t = np.arange(i1 - i0) / SR
@@ -402,7 +463,8 @@ def _render(cfg, out_path, tmp):
             p_[:F] *= ramp; p_[-F:] *= ramp[::-1]
         parts.append(p_)
     bleeped = os.path.join(tmp, 'bleeped.f32')
-    np.concatenate(parts).astype(np.float32).tofile(bleeped)
+    if not as_is:
+        np.concatenate(parts).astype(np.float32).tofile(bleeped)
 
     # ---- captions (ASS): white bold on red box, 5-7 words per card
     st = cfg.get('style') or {}
@@ -410,11 +472,14 @@ def _render(cfg, out_path, tmp):
     MINW, MAXW = cfg.get('cap_min_words', 5), cfg.get('cap_max_words', 7)
     if insta:
         MINW, MAXW = 3, 4
+    kara = as_is                                          # Captions and Title: one line, spoken word boxed
+    if kara:
+        MINW, MAXW = 3, 5
     cards, cur = [], []
     for i, w in enumerate(words):
         if w['bleep']:
             txt = '****'
-        elif insta:                                       # IG keeps sentence case and the punctuation
+        elif insta or kara:                               # IG keeps sentence case and the punctuation
             txt = re.sub(r"[^\w'%$,.?!-]", '', str(w['w'])).strip()
         else:
             txt = _clean(w['w'])
@@ -446,6 +511,21 @@ def _render(cfg, out_path, tmp):
     margin_v = {'low': 330, 'mid': 520, 'high': 760}.get(st.get('position'), cfg.get('cap_margin_v', 330))
     # the title banner can ride lower too - Instagram's own icons cover the very top of the frame
     hook_v = {'high': 200, 'mid': 380, 'low': 560}.get(str(st.get('hook_position', '')).lower(), 200)
+    # ---- Captions and Title look: sizes are real pixels, converted to what libass calls a Fontsize
+    if kara:
+        em = _ass_em_scale(font)
+        T_EM, C_EM = 76, 54                               # title and caption letter size, px
+        t_fs, c_fs = T_EM / em, C_EM / em
+        measT, measK = _measurer(font, T_EM), _measurer(font, C_EM)
+        narrow = []
+        for c in cards:                                   # a caption is ONE line
+            while len(c) > 1 and measK(' '.join(x[1] for x in c)) > 940:
+                half = max(1, len(c) // 2)
+                narrow.append(c[:half]); c = c[half:]
+            narrow.append(c)
+        cards = narrow
+    else:
+        t_fs = c_fs = 66
     if insta:                                           # a card must be ONE line - split any that measure wide
         meas_ig = _measurer(font, 64)
         narrow = []
@@ -471,6 +551,8 @@ Style: HookR,{font},66,{hook_text},{hook_text},&H00000000,&H00000000,-1,0,0,0,10
 Style: BoxHook,{font},66,{hook_box},{hook_box},&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
 Style: Card,{font},66,{hook_text},{hook_text},{hook_box},{hook_box},-1,-1,0,0,100,100,0,0,3,18,0,8,90,90,{hook_v},1
 Style: CardR,{font},66,{hook_text},{hook_text},&H00000000,&H00000000,-1,-1,0,0,100,100,0,0,1,0,0,5,0,0,0,1
+Style: TitleK,{font},{t_fs:.1f},{hook_text},{hook_text},&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
+Style: CapK,{font},{c_fs:.1f},{cap_text},{cap_text},&H5A000000,&H78000000,-1,0,0,0,100,100,0,0,1,3,0,5,0,0,0,1
 Style: IG,{font},64,{cap_text},{cap_text},&H00000000,&H96000000,-1,-1,0,0,100,100,0,0,1,0,4,2,60,60,{margin_v},1
 
 [Events]
@@ -499,7 +581,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     live = []
     for cs, ce, ctext in (cfg.get('cards') or []) if cap_on else []:
         s_, e_ = to_out(max(cs, A0)), to_out(min(ce, A1))
-        if s_ < hook_out + 0.3:                                # never on top of the hook; slide under it
+        if not as_is and s_ < hook_out + 0.3:                  # never on top of the hook; slide under it
             s_, e_ = hook_out + 0.3, max(e_, hook_out + 4.5)
         e_ = min(e_, total)
         if live and s_ < live[-1][1] + 0.1:
@@ -507,6 +589,19 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if e_ - s_ >= 1.5:
             live.append([s_, e_, str(ctext)])
     for s_, e_, ctext in live:
+        if as_is:
+            # stacked pills, one hugging each line, centred in the upper third; in on the point, out again
+            lines = _stack(measT, ctext, 800)
+            TH = 100
+            yc = {380: 560.0, 560: 700.0}.get(hook_v, 422.0) - (len(lines) - 1) * TH / 2
+            for ln in lines:
+                bw = measT(ln) + 44
+                ass += (f"Dialogue: 1,{_ts(s_)},{_ts(e_)},BoxHook,,0,0,0,,"
+                        f"{{\\fad(90,90)\\an5\\pos(540,{yc:.0f})\\p1}}{_rrect(bw, TH, 20 if rounded else 12)}{{\\p0}}\n")
+                ass += (f"Dialogue: 2,{_ts(s_)},{_ts(e_)},TitleK,,0,0,0,,"
+                        f"{{\\fad(90,90)\\an5\\pos(540,{yc:.0f})}}{ln}\n")
+                yc += TH
+            continue
         if rounded:
             yc = 244.0 + (hook_v - 200)
             lines = _wrap(meas66, ctext, 840)
@@ -522,6 +617,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         s = to_out(c[0][0]['s'])
         e = to_out(cards[i + 1][0][0]['s']) if i + 1 < len(cards) else total
         e = min(e, to_out(c[-1][0]['e']) + 0.6)
+        if kara:
+            # white line, and the word being spoken sits in a box of the agent's caption colour
+            txts = [x[1] for x in c]
+            line = ' '.join(txts)
+            yk = {'mid': 1250.0, 'high': 1060.0}.get(st.get('position'), 1430.0)
+            x0 = 540 - measK(line) / 2
+            for k in range(len(c)):
+                ws = to_out(c[k][0]['s']) if k else s
+                we = to_out(c[k + 1][0]['s']) if k + 1 < len(c) else e
+                if we - ws < 0.01: continue
+                ww = measK(txts[k])
+                cx = x0 + (measK(' '.join(txts[:k]) + ' ') if k else 0.0) + ww / 2
+                ass += (f"Dialogue: 0,{_ts(ws)},{_ts(we)},BoxCap,,0,0,0,,"
+                        f"{{\\an5\\pos({cx:.1f},{yk:.0f})\\p1}}{_rrect(ww + 18, 72, 10)}{{\\p0}}\n")
+                ass += f"Dialogue: 1,{_ts(ws)},{_ts(we)},CapK,,0,0,0,,{{\\blur3\\an5\\pos(540,{yk:.0f})}}{line}\n"
+            continue
         if insta:
             # Instagram-similar: one short italic line, and the word being spoken wears a pill
             # in the agent's box color (a fat rounded outline reads as the IG highlight)
@@ -566,6 +677,33 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                    f",zoompan=z='{zexpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps={FPS}")
 
     tm = _hdr_tonemap(cfg['video'])                       # '' for SDR sources
+    caption_text = ' '.join(' '.join(x[1] for x in c) for c in cards)
+    if as_is:
+        # the whole file, start to finish, fitted inside the Reel frame - never cropped. A wide or square
+        # video sits centred on black with the title above it and the captions below.
+        bl = [(max(0.0, w['s'] - 0.04), w['e'] + 0.04) for w in words if w['bleep']]
+        fc = [f"[0:v]fps={FPS},{tm}scale=1080:1920:force_original_aspect_ratio=decrease,"
+              f"pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1,ass={ass_esc}[vo]"]
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-i', cfg['video']]
+        if bl:                                            # compliance: tone over the word, the rest untouched
+            gate = '+'.join(f"between(t\\,{s:.3f}\\,{e:.3f})" for s, e in bl)
+            fc += [f"[0:a]volume=volume=0:enable='{gate}'[am]",
+                   f"aevalsrc='{BLEEP_LEVEL}*sin(2*PI*1000*t)*({gate})':s=48000:d={total + 1:.3f}[bz]",
+                   "[am][bz]amix=inputs=2:normalize=0:duration=first[ao]"]
+            amap = ['-map', '[ao]', '-c:a', 'aac', '-b:a', '192k']
+        else:                                             # the sound is theirs: passed through bit for bit when it can be
+            ac = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries',
+                                 'stream=codec_name', '-of', 'csv=p=0', cfg['video']],
+                                capture_output=True, text=True).stdout.strip()
+            amap = ['-map', '0:a:0', '-c:a'] + (['copy'] if ac == 'aac' else ['aac', '-b:a', '192k'])
+        cmd += ['-filter_complex', ';'.join(fc), '-map', '[vo]'] + amap + [
+            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', str(FPS),
+            '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
+            '-movflags', '+faststart', out_path]
+        subprocess.run(cmd, check=True)
+        return {'out': out_path, 'duration': total, 'caption_text': caption_text, 'hdr': bool(tm),
+                'bleeps': len(bl), 'cuts': 0, 'picked': total, 'fillers': 0, 'redacted': 0,
+                'tightened': 0, 'kept_pauses': 0, 'zooms': 0, 'titles': len(live)}
     fc = [f"[0:v]fps={FPS},select='{vsel}',setpts=N/{FPS}/TB[vc]",
           "[1:a]anull[ac]",
           f"[vc]{tm}scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
@@ -574,12 +712,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f'{V0:.3f}', '-t', f'{A1-A0+0.5:.3f}', '-i', cfg['video'],
            '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', bleeped,
            '-filter_complex', ';'.join(fc), '-map', '[vo]', '-map', '[ao]',
-           '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', str(FPS),
+           '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(int(cfg.get('crf', 20))), '-pix_fmt', 'yuv420p', '-r', str(FPS),
            '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
            '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-movflags', '+faststart', out_path]
     subprocess.run(cmd, check=True)
-    caption_text = ' '.join(' '.join(x[1] for x in c) for c in cards)
     return {'out': out_path, 'duration': total, 'caption_text': caption_text, 'hdr': bool(tm),
+            # every kept word on the finished clip's own clock, for anything laid on afterwards
+            'words': [{'w': str(w['w']).strip(), 's': round(to_out(w['s']), 3), 'e': round(to_out(w['e']), 3)} for w in words],
             'bleeps': sum(w['bleep'] for w in words), 'cuts': len(segs) - 1,
             'picked': float(cfg['end']) - float(cfg['start']),
             'fillers': n_filler, 'redacted': n_redact, 'tightened': tightened,

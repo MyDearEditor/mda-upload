@@ -36,6 +36,11 @@ fi
 if [ ! -d /opt/mda/venv ]; then python3 -m venv /opt/mda/venv; fi
 /opt/mda/venv/bin/pip install --upgrade pip
 /opt/mda/venv/bin/pip install faster-whisper numpy scipy anthropic requests reportlab pillow
+# Graphics Box (Style 01) and Paper Collage (Style 05): a headless browser draws the graphics, OpenCV finds
+# the speaker's head, and onnxruntime runs the model that cuts the speaker out.
+# Both are optional equipment - without them the engine still runs and delivers clean cuts.
+/opt/mda/venv/bin/pip install playwright "opencv-python-headless==4.10.0.84" onnxruntime || true   # onnxruntime: the Paper Collage cut-out
+/opt/mda/venv/bin/playwright install --with-deps chromium || true
 
 # Env file (secrets are pasted in by Mason with configure.sh)
 if [ ! -f /opt/mda/.env ]; then

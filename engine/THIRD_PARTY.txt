@@ -1,0 +1,48 @@
+Third-party files shipped with the engine for Graphics Box (gfx/), Paper Collage (paper/) and Epic (epic/).
+Everything here is licensed for commercial use. Recorded 2026-12-19.
+
+FONTS (from the Fontsource npm packages, latin subset, unmodified)
+  gfx/fonts, paper/fonts  Poppins 600/700/800/900      SIL Open Font License 1.1   (The Poppins Project Authors)
+  gfx/fonts               DM Mono 400/500              SIL Open Font License 1.1   (Colophon Foundry)
+  paper/fonts             Kalam 400/700                SIL Open Font License 1.1   (Indian Type Foundry)
+  paper/fonts             Caveat Brush 400             SIL Open Font License 1.1   (Impallari Type)
+  paper/fonts             Anton 400                    SIL Open Font License 1.1   (Vernon Adams)
+  paper/fonts             Permanent Marker 400         Apache License 2.0          (Font Diner)
+  epic/fonts              Bodoni Moda Bold (opsz 96) and Regular (opsz 28): fixed instances cut from the variable font
+                          with fontTools.                SIL Open Font License 1.1   (The Bodoni Moda Project Authors)
+  epic/fonts              Inter Bold (opsz 32), instance cut the same way.  SIL OFL 1.1   (The Inter Project Authors)
+  epic/fonts              Pinyon Script Regular, unmodified.               SIL OFL 1.1   (Nicole Fally)
+                          All four from https://github.com/google/fonts (ofl/bodonimoda, ofl/inter, ofl/pinyonscript).
+
+EMOJI
+  gfx/emoji/*.png   Microsoft Fluent Emoji, 3D set, resized to 160 px. MIT License.
+                    https://github.com/microsoft/fluentui-emoji
+
+MODELS
+  gfx/face_yunet.onnx   YuNet face detector (face_detection_yunet_2023mar). MIT License.
+                        https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+  paper/modnet.onnx     MODNet portrait matting, ONNX export. Apache License 2.0.
+                        https://github.com/ZHKKKe/MODNet  (file from https://huggingface.co/Xenova/modnet)
+
+SOUNDS (paper/sfx, converted to 48 kHz 16-bit mono from Mason's approved library; all CC0 1.0, no credit needed)
+  paper-flip.wav    Kenney "RPG Audio" book-flip-2 (copy trimmed and levelled by Alvana Audio)
+  impact.wav        FSD50K clip 209772, "Metal Boom", Johnnyfarmer (Freesound 209772)
+  whoosh-fast.wav   FSD50K clip 402196, "Simple Swoosh_16", s-cheremisinov (Freesound 402196)
+  whoosh-soft.wav   FSD50K clip 402194, "Simple Swoosh_22", s-cheremisinov (Freesound 402194)
+  riser-short.wav   FSD50K clip 153096, "MScrescg1", stomachache (Freesound 153096)
+  swish.wav         FSD50K clip 402657, "Swish Toss" (Freesound 402657)
+  Full record with links and dates: Mason's "MyDear Pipeline/sfx/LICENSES.txt".
+
+B-ROLL (Epic). Nothing is shipped: clips are fetched when a video needs them and kept in the engine's stockpile
+(MDA_STOCK_DIR, default /opt/mda/stock) with their source, maker and licence in index.json. Each video's own list is
+saved beside it in the agent's folder as "B-roll sources - <date>.txt".
+  Pixabay videos    Pixabay Content License: free for commercial use, no credit required. Fetched through the Pixabay
+                    API (free key, PIXABAY_API_KEY). API rules followed: searches cached 24 h, files stored on our
+                    server rather than hot-linked, no bulk downloading. https://pixabay.com/api/docs/
+  Pexels videos     Pexels License: free for commercial use. Only when PEXELS_API_KEY is set. Pexels asks API users
+                    to credit Pexels and the maker where possible: the per-video sources file does.
+                    https://www.pexels.com/api/documentation/
+  Art Institute of Chicago open-access images, public-domain paintings only (CC0). No key. Requested caption
+                    ("Artist. Title, Date. The Art Institute of Chicago.") is written to the sources file.
+                    https://www.artic.edu/open-access/open-access-images
+  Our own footage   anything placed in <stockpile>/house/.

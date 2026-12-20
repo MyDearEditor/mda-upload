@@ -223,6 +223,14 @@ def synced_full_video(video, audio, offset, a_min, a_max, out, drift=0.0):
     return out
 
 
+def has_stream(path, kind):
+    """True when ffprobe finds a 'v'ideo or 'a'udio stream in the file. A .zip, a PDF or a
+    half-written file has neither - that is an upload mistake, not an engine fault."""
+    r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', kind, '-show_entries', 'stream=codec_type',
+                        '-of', 'csv=p=0', path], capture_output=True, text=True)
+    return r.returncode == 0 and bool(r.stdout.strip())
+
+
 def media_duration(path):
     out = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path],
                          capture_output=True, text=True).stdout.strip()
@@ -1017,6 +1025,329 @@ JSON: {{"remove":[{{"start":0,"end":0,"why":"..."}}],"title":"<6 words or fewer:
     return spans, str(j.get('title', '') or '').strip()
 
 
+def graphics_plan(words, agent_name, total):
+    """Graphics Box, step one: what each box says and which spoken word it lands on.
+
+    The planner sees the finished cut as numbered words and answers in a fixed JSON shape built from a
+    small set of proven box types - it never writes markup. gfx.schedule() checks every field and
+    drops anything that does not hold up, so a bad answer costs a box, not the video."""
+    import gfx
+    numbered = ' '.join('%s(%d)' % (str(w['w']).strip(), i) for i, w in enumerate(words))
+    most = max(2, int(round(total / 4.5)))
+    system = f"""You design the on-screen graphics for a talking-to-camera Reel by a life-insurance agent ({agent_name}).
+The video is already cut. You add animated BOXES above the speaker that spell out the point as it is
+said. The viewer may add their own captions, so a box is never a caption: it adds meaning - the claim,
+the list, the contrast, the number, the call to action. Output strict JSON only.
+
+You get the words of the video, each followed by its number in brackets. Every box and every beat
+inside a box lands on a word number:
+  "start" - the word where the box appears: the first word of the sentence that sets the beat up.
+  "on"    - the word a line, tick, tile or result lands on: the word that SAYS it, or the last word of
+            the phrase it sums up. Every "on" is at or after its box's "start" and before the next
+            box's "start".
+
+RULES
+- One box at a time, a new one every 3 to 8 seconds of talking, at most {most} boxes. Cover the video
+  from the first word to the last; the first box starts at word 0 and is the hook as a headline.
+- If the speaker asks viewers to comment a word, show it: a "comment" box when they say it, and a
+  closing headline ("Comment" / the WORD) if they keep talking after.
+- Use the speaker's own ideas and words, tightened. Never invent a fact, number, promise or result.
+- Vary the box types; pick the one that fits what is being said (a list -> checklist, three things
+  -> tiles, old way vs new way -> versus, a question people ask -> search, a number -> stat).
+- Green is the main colour and anything positive. Red or yellow ONLY for negatives: problems, things
+  that fail, doubt, what to stop doing.
+- Keep text short - it must fit one line of a box 880 px wide:
+  label <= 24 characters; headline line <= 22 (an "xl" or "xxl" line <= 10); checklist item <= 26;
+  tile caption <= 16; pill <= 28; search query <= 40; result <= 26; stat caption <= 30.
+- COMPLIANCE, no exceptions: no life insurance company names; nothing about a real client or prospect
+  (names, health, where they live, contact or bank details); no dollar amounts and no income, earnings
+  or commission figures in any box, even if the speaker says them; no promises or guarantees.
+
+BOX TYPES (every box also takes "start", optional "label", optional "dot": "green"|"red"|"yellow", and
+optional "corner": {{"emoji": name, "on": n}} - a small emoji that pops in the box's top corner):
+ {{"type":"headline","lines":[{{"text":"...","tone":"white"|"green"|"red"|"yellow","size":"s"|"m"|"l"|"xl"|"xxl","on":n}}],
+   "footer":{{"text":"plain words, {{g}}green words{{/}}","on":n}}}}
+     1-3 lines. The lead-in line is small and white; the word that matters is big and green (or red for
+     a negative). When a line is exactly the words spoken from "on", each word pops as it is said.
+ {{"type":"checklist","style":"tick"|"fail","items":[{{"text":"...","on":n,"emoji":name}}]}}
+     2-4 rows shown greyed from the start; each ticks green on its word. "fail" = red X and a strike
+     through, for things that do not work; a fail row may take "tag":"STOPPED" (<= 8 letters) instead of an emoji.
+ {{"type":"tiles","tiles":[{{"emoji":name,"caption":"TWO WORDS","on":n,"mark":"none"|"ok"|"x"}}],
+   "pill":{{"text":"...","emoji":name,"on":n}}}}
+     2-3 icon tiles popping in one by one; the optional pill is the takeaway under them.
+ {{"type":"versus","left":{{"emoji":name,"caption":"OLD WAY","on":n}},"right":{{"emoji":name,"caption":"NEW WAY","on":n}},"pill":{{...}}}}
+     the bad option (red) then the good one (green).
+ {{"type":"search","query":"what people type","on":n,"until":n,"result":{{"text":"...","tone":"green"|"red","emoji":name,"on":n}}}}
+     a search bar that types the question from word "on" to word "until", then the answer card.
+ {{"type":"stat","value":"50","prefix":"","suffix":"%","caption":"...","tone":"green"|"red","on":n}}
+     one big number counting up. Counts, days, percentages only - never money.
+ {{"type":"comment","keyword":"WORD","on":n,"reply":true}}
+     a comment box that types the keyword the speaker asks for.
+
+EMOJI names you may use (exactly as written): {', '.join(gfx.EMOJI)}
+
+JSON: {{"scenes":[ ...boxes in order... ]}}"""
+    j = claude(system, 'The video is %.0f seconds long. Its words:\n\n%s' % (total, numbered), 8000)
+    return j.get('scenes') if isinstance(j.get('scenes'), list) else []
+
+
+def graphics_pass(res, call, cid, d, tell):
+    """Graphics Box, the rest: lay the planned boxes on the clean cut. Returns (video path, note).
+    Whatever goes wrong here, the agent still gets their clean cut - the note says why it has no boxes."""
+    import gfx
+    ok, why = gfx.available()
+    if not ok:
+        log.warning('%s: graphics unavailable (%s)', cid, why)
+        return res['out'], 'Graphics Box is not switched on for the editor yet, so this is your clean cut without graphics.'
+    if res['duration'] > gfx.MAX_SECONDS:
+        return res['out'], ('Graphics Box works on videos up to %d minutes. Yours came out at %s, so this is your '
+                            'clean cut without graphics.' % (gfx.MAX_SECONDS // 60, mmss(res['duration'])))
+    tell(72, 'Planning your graphics')
+    words = res.get('words') or []
+    raw = graphics_plan(words, call.get('display_name', 'the agent'), res['duration'])
+    tell(80, 'Drawing your graphics')
+    name = str(call.get('display_name', '') or '')
+    initials = ''.join(p[0] for p in name.split()[:2]).upper()
+    try:
+        g = gfx.lay_on(res['out'], raw, words, res['duration'], os.path.join(d, 'out', 'graphics.mp4'),
+                       os.path.join(d, 'out'), initials=initials)
+    except ValueError as ex:
+        log.info('%s: no graphics laid on: %s', cid, ex)
+        if 'room' in str(ex):                             # framing: the one cause the agent can fix
+            return res['out'], ('We could not fit graphics on this one - there was no clear space above your head. '
+                                'Film with some room above you and it will work. This is your clean cut.')
+        return res['out'], 'We could not work out graphics for this video, so this is your clean cut without them.'
+    log.info('%s: graphics on: %d boxes (%s of the speaker, %s backdrop, %d left out) %s', cid, g['boxes'], g['place'],
+             'frosted' if g['frosted'] else 'plain', g['dropped'], ' '.join(t for t, _, _, _ in g['scenes']))
+    return g['out'], ''
+
+
+def paper_plan(words, agent_name, total):
+    """Paper Collage, step one: what each collage sheet shows, which phrases become taped notes and
+    which spoken words get the coloured caption scrap. Same contract as the Graphics Box planner:
+    numbered words in, a fixed JSON shape out, and paper.schedule() throws away anything that
+    does not hold up."""
+    import gfx
+    numbered = ' '.join('%s(%d)' % (str(w['w']).strip(), i) for i, w in enumerate(words))
+    most = max(2, int(round(total / 5.0)))
+    system = f"""You art-direct a cut-paper collage Reel for a life-insurance agent ({agent_name}) talking to camera.
+The speaker is a sticker on cardboard. Above them hangs ONE torn paper sheet at a time whose cut-paper
+contents act out what is being said right then. Their words are already shown as handwritten captions,
+so a sheet never repeats a sentence for its own sake: it shows the idea - the word that matters, the
+list, the choice, the days, the thing to do. Output strict JSON only.
+
+You get the words of the video, each followed by its number in brackets. Everything lands on a number:
+  "start" - the word where a sheet goes up: the first word of the sentence that sets the beat up.
+  "on"    - the word a piece lands on: the word that SAYS it. Every "on" is at or after its sheet's
+            "start" and before the next sheet's "start".
+
+SHEETS - one per beat, a new one every 4 to 9 seconds of talking, at most {most}; the first starts at
+word 0 and carries the hook. Use the speaker's own words and ideas; never invent a fact, number or promise.
+Vary the types. Types:
+ {{"type":"letters","start":n,"word":"WIN","on":n,"sub":{{"text":"a few handwritten words","on":n}}}}
+     one key word (<= 9 letters) spelled in cut-out letter tiles, slapped down on the word. Best for
+     the hook and for the single word a beat turns on.
+ {{"type":"list","start":n,"title":"SHORT TITLE","items":[{{"text":"...","on":n,"mark":"tick"|"cross"}}]}}
+     2-4 handwritten lines (<= 22 characters each), each ticked - or crossed out in red, for things
+     that do not work - on its word.
+ {{"type":"stickers","start":n,"title":"SHORT TITLE","items":[{{"emoji":name,"caption":"TWO WORDS","on":n}}]}}
+     2-3 picture stickers with a paper label (<= 13 characters), each stuck down on its word.
+ {{"type":"calendar","start":n,"title":"EVERY DAY","days":28,"crossed":28,"circle":true,"on":n,"until":n}}
+     a calendar page whose days get crossed off between "on" and "until" - for consistency, streaks,
+     "every day", "30 days", waiting periods of days.
+ {{"type":"versus","start":n,"left":{{"text":"the old way","on":n}},"right":{{"text":"the better way","on":n}}}}
+     two paper cards (<= 20 characters each): the left gets crossed out, the right gets circled.
+ {{"type":"number","start":n,"value":"90","suffix":"%","caption":"a few words","on":n}}
+     one big number on a tag. Counts, days, percentages only - never money.
+ {{"type":"comment","start":n,"keyword":"WORD","on":n}}
+     when the speaker asks viewers to comment a word: "comment" over the word in letter tiles.
+ {{"type":"quote","start":n,"on":n,"count":k,"key":[n,...]}}
+     the speaker's own next k words (2-9), starting at word "on", handwritten large as they are said;
+     "key" are the word numbers to underline. Use it for the line worth writing down.
+A titled sheet may go up a moment before its first piece; any other sheet should land its first piece
+within a few words of "start".
+
+NOTES - "notes":[{{"text":"exact words","on":n}}]: small taped notes beside the speaker's head. Each is
+1 to 5 words EXACTLY as spoken near word "on" (a phrase worth keeping). About one every 8 seconds, not
+during a sheet that already says the same thing.
+
+KEY WORDS - "key":[n,...]: the word numbers whose caption scrap is coloured in: the one or two words
+per sentence that carry the point. About one every 5 seconds.
+
+COMPLIANCE, no exceptions, for sheets and notes: no life insurance company names; nothing about a real
+client or prospect (names, health, where they live, contact or bank details); no dollar amounts and no
+income, earnings or commission figures; no promises or guarantees.
+
+EMOJI names you may use (exactly as written): {', '.join(gfx.EMOJI)}
+
+JSON: {{"sheets":[...in order...],"notes":[...],"key":[...]}}"""
+    j = claude(system, 'The video is %.0f seconds long. Its words:\n\n%s' % (total, numbered), 8000)
+    return j if isinstance(j, dict) else {}
+
+
+def paper_pass(res, call, cid, d, tell, colours):
+    """Paper Collage, the rest: rebuild the picture around the speaker. Returns (video path, note).
+    As with the Graphics Box, any failure here still leaves the agent with their clean cut."""
+    import paper
+    ok, why = paper.available()
+    if not ok:
+        log.warning('%s: paper collage unavailable (%s)', cid, why)
+        return res['out'], 'Paper Collage is not switched on for the editor yet, so this is your clean cut.'
+    if res['duration'] > paper.MAX_SECONDS:
+        return res['out'], ('Paper Collage works on videos up to %s. Yours came out at %s, so this is your clean cut.'
+                            % (mmss(paper.MAX_SECONDS), mmss(res['duration'])))
+    tell(70, 'Planning your collage')
+    words = res.get('words') or []
+    for brand in BRAND_CASE:                              # the two names always allowed on screen keep their capitals
+        keys = [re.sub(r'[^a-z]', '', str(w['w']).lower()) for w in words]
+        for i in range(len(words) - len(brand) + 1):
+            if tuple(keys[i:i + len(brand)]) == brand:
+                for w in words[i:i + len(brand)]:
+                    w['w'] = re.sub(r'[a-zA-Z]', lambda m: m.group(0).upper(), str(w['w']), count=1)
+    raw = paper_plan(words, call.get('display_name', 'the agent'), res['duration'])
+    tell(78, 'Cutting you out and gluing it together')
+    try:
+        g = paper.lay_on(res['out'], raw, words, res['duration'], os.path.join(d, 'out', 'paper.mp4'),
+                         os.path.join(d, 'out'), colours)
+    except ValueError as ex:
+        log.info('%s: no paper collage built: %s', cid, ex)
+        return res['out'], ('We could not build the Paper Collage on this one - we need to see your face clearly, facing the '
+                            'camera, to cut you out. This is your clean cut.')
+    log.info('%s: paper collage on: %d sheets (%s), %d notes, %d captions, %d sounds, colours %s/%s', cid, g['sheets'],
+             ' '.join(g['types']), g['notes'], g['captions'], g['sounds'], g['colours'][0], g['colours'][1])
+    return g['out'], ''
+
+
+def epic_plan(words, agent_name, total):
+    """Epic, step one: how the speaker's words break into title lines, where the picture cuts away and
+    what the end card says. Numbered words in, a fixed JSON shape out; epic.schedule() repairs or drops
+    whatever does not hold up, so every spoken word still ends up on screen exactly once."""
+    numbered = ' '.join('%s(%d)' % (str(w['w']).strip(), i) for i, w in enumerate(words))
+    most = max(1, int(round(total / 7.0)))
+    system = f"""You are the editor of an "epic" editorial Reel for a life-insurance agent ({agent_name}) talking to camera.
+The speaker sits in a rounded square on black. Their own words are the titles: they appear line by line as
+they are spoken, in three type voices, stack up, then clear. Every so often the picture cuts away to stock
+footage that shows what is being said. Output strict JSON only.
+
+You get the words of the video, each followed by its number in brackets.
+
+LINES - every word belongs to exactly one line, in order, with no gaps and no overlaps. A line is the
+consecutive words "a" to "b" (word numbers, inclusive) and has a voice "v":
+  "S"  tall serif capitals: the words that carry the weight. 1-4 words, at most 24 characters.
+  "N"  small sans capitals: the connecting words around them. Up to 7 words, at most 38 characters.
+  "C"  lower-case script: the aside, the soft phrase ("a little bit", "than ever", "like I did").
+       1-4 words, at most 26 characters. Use it sparingly - about one group in two.
+  "hot": true on at most ONE "S" line per group: the line the thought lands on. It takes the accent colour.
+Break lines where a person would breathe. Never end a line on "the", "a", "to", "of", "and".
+
+GROUPS - a group is one thought (a sentence or two, 2 to 8 seconds). Its lines stack as they are said and
+all clear before the next group starts. 2-6 lines per group, at most 3 in one region.
+  "r" is where a line sits: "top" (above the speaker's head), "bot" (below the chin) or "mid" (the middle
+  of the picture). "mid" is ONLY for lines spoken while a cutaway from "broll" fills the screen, and only
+  when that cutaway lasts to the end of the group. Use both top and bot - do not park everything in one.
+  "align": "c" for most groups; "l" or "r" now and then for a group that sits over a cutaway.
+
+BROLL - cutaways. "a" to "b" are the words during which the stock footage is on screen: 1.5 to 4 seconds,
+roughly 4 to 10 words, starting on the word that names the picture. Use them through the story and the
+explanation; never in the first 2 seconds (the hook stays on the speaker) and never in the last 6 seconds
+(the close stays on the speaker). About one every 6 to 10 seconds, at most {most}. Two may run back to back.
+  "q"     2-5 plain words to search a free stock-video library with: a concrete, literal, filmable picture
+          ("city skyline sunrise", "hands typing laptop night", "family dinner table", "alarm clock morning").
+          No brand or company names, nothing with writing on it, and never money, cash, cars or luxury.
+  "art"   optional: 2-4 words to search public-domain paintings with, for a beat a painting would say
+          better (a storm at sea, a mountain path, a harvest). Used only if no film clip is found.
+  "grade" "cool" for night, cold, struggle; "warm" for home, hope, daylight.
+  "shows" one short sentence: the picture you want to see.
+
+END - "end": {{"tagline": 2-4 words in capitals, the invitation or promise of this video in the speaker's
+own spirit, "q": 2-4 search words for a quiet closing shot (a road, a horizon, first light)}}.
+
+COMPLIANCE, no exceptions: an "S" or "C" line never holds a dollar amount or an income, earnings or
+commission figure (leave those words in a plain "N" line); the tagline and the footage never promise money
+or results; no life insurance company names in "q", "art" or the tagline.
+
+JSON: {{"groups":[{{"align":"c","lines":[{{"a":0,"b":3,"v":"N","r":"top"}},{{"a":4,"b":5,"v":"S","r":"top","hot":true}}]}}],
+"broll":[{{"a":15,"b":22,"q":"...","art":"","grade":"cool","shows":"..."}}],"end":{{"tagline":"...","q":"..."}}}}"""
+    j = claude(system, 'The video is %.0f seconds long. Its words:\n\n%s' % (total, numbered), 8000)
+    return j if isinstance(j, dict) else {}
+
+
+def epic_pick(items):
+    """Epic, step two: look at the candidates. Each item is one cutaway with a strip of numbered first
+    frames; Claude answers with the number to use, or 0 when none of them should go in an agent's video.
+    Returns one int per item."""
+    import base64
+    system = """You choose stock footage for cutaways in a life-insurance agent's short video. For each beat you are
+told the picture the editor wants and the words being spoken, and shown a strip of numbered candidates.
+Answer with the number of the candidate that best shows that picture and looks like it belongs in a
+calm, cinematic, professional video - or 0 if none do. Prefer real camera footage with one clear subject.
+Answer 0 rather than settle. Never choose a candidate with: a visible brand name, logo, watermark or
+readable writing; money, cash, cars or luxury goods; alcohol, smoking, gambling or weapons; nudity or
+anything suggestive; anything medical, graphic or frightening; animation or obviously computer-made
+pictures; a face in close-up that could be taken for the speaker or a client. For paintings also never:
+nudity, violence, religious scenes or portraits.
+Output strict JSON only: {"pick":[n, n, ...]} - one number per beat, in the order given."""
+    blocks = []
+    for i, it in enumerate(items):
+        kind = 'paintings' if it['cands'] and it['cands'][0].get('kind') == 'art' else 'video clips'
+        blocks.append({'type': 'text', 'text': 'Beat %d. Wanted: %s. Spoken: "%s". %d candidate %s, numbered 1 to %d:'
+                       % (i + 1, it.get('shows', ''), it.get('said', ''), len(it['cands']), kind, len(it['cands']))})
+        blocks.append({'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg',
+                                                   'data': base64.b64encode(open(it['sheet'], 'rb').read()).decode()}})
+    blocks.append({'type': 'text', 'text': 'Answer for all %d beats.' % len(items)})
+    j = claude(system, blocks, 600)
+    picks = j.get('pick') if isinstance(j, dict) else None
+    if not isinstance(picks, list):
+        raise RuntimeError('picker gave no list')
+    out = []
+    for i in range(len(items)):
+        try:
+            out.append(int(picks[i]))
+        except Exception:
+            out.append(0)
+    return out
+
+
+def epic_pass(res, call, cid, d, tell, spec):
+    """Epic, the rest: the square, the grade, the titles, the cutaways and the end card.
+    Returns (video path, note). As with the other looks, any failure still leaves the agent their clean cut."""
+    import epic
+    ok, why = epic.available()
+    if not ok:
+        log.warning('%s: epic unavailable (%s)', cid, why)
+        return res['out'], 'The Epic look is not switched on for the editor yet, so this is your clean cut.'
+    if res['duration'] > epic.MAX_SECONDS:
+        return res['out'], ('The Epic look works on videos up to %s. Yours came out at %s, so this is your clean cut.'
+                            % (mmss(epic.MAX_SECONDS), mmss(res['duration'])))
+    tell(70, 'Setting your words as titles')
+    words = res.get('words') or []
+    for brand in BRAND_CASE:                              # the two names always allowed on screen keep their capitals
+        keys = [re.sub(r'[^a-z]', '', str(w['w']).lower()) for w in words]
+        for i in range(len(words) - len(brand) + 1):
+            if tuple(keys[i:i + len(brand)]) == brand:
+                for w in words[i:i + len(brand)]:
+                    w['w'] = re.sub(r'[a-zA-Z]', lambda m: m.group(0).upper(), str(w['w']), count=1)
+    try:
+        raw = epic_plan(words, call.get('display_name', 'the agent'), res['duration'])
+    except Exception as ex:                               # no plan still gives the look: plain titles, no cutaways
+        log.warning('%s: epic plan failed (%s); plain titles, no cutaways', cid, ex)
+        raw = {}
+    tell(78, 'Finding footage for your story')
+    g = epic.lay_on(res['out'], raw, words, res['duration'], os.path.join(d, 'out', 'epic.mp4'),
+                    os.path.join(d, 'out'), spec, str(call.get('display_name', '')).strip(), pick=epic_pick)
+    if g['credits']:
+        with open(os.path.join(d, 'out', 'broll_sources.txt'), 'w') as f:
+            f.write('B-roll in this video. Every clip is free to use in a commercial video without credit.\n\n'
+                    + '\n'.join(g['credits']) + '\n\nMusic: none in the file - add it in Instagram.\n')
+    log.info('%s: epic on: %d title groups, %d lines, %d of %d cutaways (%s), end card %s, accent %s', cid, g['groups'],
+             g['lines'], g['beats'], g['planned'], ' '.join(g['sources']) or 'no footage',
+             'over footage' if g['end_clip'] else 'on black', g['colour'])
+    note = 'This look is made for music. Add a slow, cinematic track in Instagram before you post.'
+    if g['planned'] and not g['beats']:
+        note = 'We could not find footage that fit this one, so it stays on you all the way through. ' + note
+    return g['out'], note
+
+
 def process_camera(call, cid, d, video, tell):
     """Talking-to-the-audience mode: one file, no client, no sync. The job is to deliver the take
     the agent MEANT to record - retakes resolved in favor of the last one, dead air and fillers
@@ -1047,8 +1378,14 @@ def process_camera(call, cid, d, video, tell):
         log.warning('%s: camera cut plan failed (%s); cutting on retakes alone', cid, ex)
     log.info('%s: %d retake cut(s), %d stretch(es) flagged in all', cid, n_retakes, len(cut_spans))
 
-    cap_on = str(call.get('captions', '')).lower() != 'off'
-    zoom_want = str(call.get('zoom', '')).lower() in ('1', 'true', 'yes', 'on')
+    cap_spec = str(call.get('captions', '')).strip().lower()
+    gfx_want = cap_spec == 'gfx'                          # Graphics Box instead of captions
+    paper_want = cap_spec.startswith('paper')             # Paper Collage: 'paper:kraft' or 'paper:#base,#accent'
+    epic_want = cap_spec.startswith('epic')               # Epic: 'epic:red' or 'epic:#accent'
+    look = 'paper' if paper_want else 'epic' if epic_want else 'gfx' if gfx_want else ''
+    cap_on = cap_spec != 'off' and not look
+    # the collage pins the speaker to one spot and Epic never zooms on the speaker: no punch-in at cuts for either
+    zoom_want = str(call.get('zoom', '')).lower() in ('1', 'true', 'yes', 'on') and not paper_want and not epic_want
     stamp = when_label(call)
     try:
         dest = drive_mkdir(call_folder_name(call), call['agent_folder_id'])
@@ -1057,20 +1394,187 @@ def process_camera(call, cid, d, video, tell):
         log.warning('%s: could not create call subfolder (%s); delivering to the main folder', cid, ex)
         dest = call['agent_folder_id']
 
-    tell(65, 'Cutting the flubs and dead air')
+    tell(60 if look else 65, 'Cutting the flubs and dead air')
     out = os.path.join(d, 'out', 'camera.mp4')
     res = render({'video': video, 'audio': video, 'offset': 0.0, 'transcript': tpath,
                   'start': max(0.0, words[0]['s'] - 0.3), 'end': min(vdur, words[-1]['e'] + 0.5),
                   'hook': '', 'out': out, 'bleep_words': [], 'cut_spans': cut_spans,
                   'gap_max': 0.5, 'gap_pad': 0.15, 'style': call.get('style') or {},
-                  'captions': cap_on, 'zoom_cuts': zoom_want})
-    tell(90, 'Uploading your clean cut')
-    name = (safe_name(title) + ' - ' + stamp) if title else ('Your video (clean cut) - ' + stamp)
-    drive_upload(res['out'], name + '.mp4', dest, 'video/mp4')
-    api('engineDone', callId=cid, clipFileIds=[], clipCount=0, folderId=dest)
-    log.info('%s: camera cut delivered (%.0fs from %.0fs, %d cuts, captions %s%s)', cid,
-             res['duration'], vdur, res['cuts'], 'on' if cap_on else 'off',
+                  'captions': cap_on, 'zoom_cuts': zoom_want,
+                  'crf': 15 if look else 20})             # a second pass encodes once more: start cleaner
+    final, note = res['out'], ''
+    if look:
+        try:
+            final, note = (paper_pass(res, call, cid, d, tell, cap_spec) if paper_want
+                           else epic_pass(res, call, cid, d, tell, cap_spec) if epic_want
+                           else graphics_pass(res, call, cid, d, tell))
+        except Exception as ex:                           # a graphics problem never costs the agent their video
+            log.exception('%s: %s pass failed', cid, look)
+            note = ('Something went wrong building the Paper Collage, so this is your clean cut.' if paper_want else
+                    'Something went wrong building the Epic look, so this is your clean cut.' if epic_want else
+                    'Something went wrong adding the graphics, so this is your clean cut without them.')
+    tell(90, 'Uploading your video' if look else 'Uploading your clean cut')
+    kind = 'clean cut' if final == res['out'] else {'paper': 'paper collage', 'epic': 'epic', 'gfx': 'graphics'}[look]
+    name = (safe_name(title) + ' - ' + stamp) if title else ('Your video (%s) - %s' % (kind, stamp))
+    drive_upload(final, name + '.mp4', dest, 'video/mp4')
+    src_list = os.path.join(d, 'out', 'broll_sources.txt')
+    if kind == 'epic' and os.path.exists(src_list):       # where every cutaway came from, kept beside the video
+        try:
+            drive_upload(src_list, 'B-roll sources - ' + stamp + '.txt', dest, 'text/plain')
+        except Exception as ex:
+            log.warning('%s: could not save the b-roll source list (%s)', cid, ex)
+    api('engineDone', callId=cid, clipFileIds=[], clipCount=0, folderId=dest, notes=[note] if note else [])
+    log.info('%s: camera cut delivered (%.0fs from %.0fs, %d cuts, %s%s)', cid,
+             res['duration'], vdur, res['cuts'],
+             'graphics box' if kind == 'graphics' else kind if kind in ('paper collage', 'epic')
+             else 'captions ' + ('on' if cap_on else 'off'),
              ', HDR->709' if res.get('hdr') else '')
+
+
+# ---------------------------------------------------------------- captions and title (already-cut video)
+TITLES_MAX_SECONDS = 20 * 60             # a Reel, a training clip - not a whole webinar
+
+
+def title_plan(transcript, agent_name, vdur):
+    """The title pills for a finished video, plus anything that has to be toned out.
+
+    Nothing is cut in this mode, so the titles do the teaching: each one lands as a new point starts,
+    holds for a few seconds and drops out again - someone scrolling with the sound off still gets
+    the lesson, beat by beat. Returns ([(start, end, text)], file name, redactions)."""
+    lines = [f"[{sg['start']:.1f}] {sg['text'].strip()}" for sg in transcript]
+    most = max(1, min(40, int(round(vdur / 8.0))))
+    system = f"""You write the on-screen titles for a finished vertical video by a life-insurance agent ({agent_name}).
+The video is already edited and will not be cut. Each title appears in a pill at the top of the frame at
+the moment a new point starts, holds a few seconds, then drops out. A viewer scrolling with the sound OFF
+should be able to follow the lesson from the titles alone. Output strict JSON only.
+
+titles - at most {most}, in order:
+  - The first starts at 0 and is the hook: the claim or lesson of the whole video in the speaker's terms.
+  - After that, one title each time the speaker moves to a NEW point - roughly one every 8 to 15 seconds
+    of talking, never closer than 6 seconds apart. Skip stretches that only continue the same point;
+    captions carry those. A short video (under 15 seconds) gets exactly one.
+  - 3 to 7 words, Title Case Every Word, no end punctuation (a question mark inside is fine), no emoji,
+    no hashtags, numerals for numbers ("$1", "50").
+  - The title carries the lesson, never a label. Good: "Ask Before You Quote", "Quality Business Stays
+    On The Books", "They Cancel In Two Months? You Helped Nobody". Bad: "Sales Training", "Introduction",
+    "Objection Handling", "Call To Action".
+  - Stay with what the speaker actually says; do not add claims, income figures or promises they did not make.
+  - "start" is the [seconds] of the transcript line where that point begins.
+
+name - 6 words or fewer: what the video is about (used as the file name).
+
+redactions - every word or phrase in the transcript that must not be published. This is a compliance
+screen: list the exact words as they appear.
+{PROHIBITED}
+In THIS video the speaker is usually teaching or talking to their audience, so apply the list this way:
+carrier names are ALWAYS listed; items 1 and 3-6 are listed when they are about a real client or
+prospect. The speaker's own name, colleagues the speaker names, where the speaker themselves lives or
+works, and made-up examples are fine. Titles must never contain anything from the list.
+
+JSON: {{"titles":[{{"start":0,"text":"..."}}],"name":"...",
+ "redactions":[{{"text":"<exact words>","type":"health|carrier|location|contact|financial|name"}}]}}"""
+    j = claude(system, 'Transcript, one line per stretch, [start seconds] first:\n\n' + '\n'.join(lines), 4000)
+    titles = []
+    for t in j.get('titles', []) if isinstance(j.get('titles'), list) else []:
+        try:
+            s = float(t.get('start', 0))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        text = re.sub(r'\s+', ' ', re.sub(r'[.!,;:]+$', '', str(t.get('text', '')).strip()))
+        text = re.sub(r'[{}\\]', '', text)                # never let a title carry subtitle markup
+        if text and 0 <= s < vdur and len(text.split()) <= 9:
+            titles.append([s, text])
+    titles.sort(key=lambda x: x[0])
+    if titles:
+        titles[0][0] = 0.0                               # the hook is up from the first frame
+    kept = []
+    for s, text in titles:                               # two titles are never on top of each other
+        if kept and s - kept[-1][0] < 5.0:
+            continue
+        kept.append([s, text])
+    kept = kept[:most]
+    cards = []
+    for n, (s, text) in enumerate(kept):
+        hold = min(8.0, max(4.5, 3.0 + 0.6 * len(text.split())))      # long enough to read, then out of the way
+        nxt = kept[n + 1][0] if n + 1 < len(kept) else vdur
+        cards.append((s, min(s + hold, nxt - 0.4, vdur), text))
+    reds = [r for r in j.get('redactions', []) if isinstance(r, dict) and str(r.get('text', '')).strip()] \
+        if isinstance(j.get('redactions'), list) else []
+    return cards, str(j.get('name', '') or '').strip(), reds
+
+
+BRAND_CASE = [('legacy', 'family', 'life'), ('my', 'dear', 'academy')]
+
+
+def brand_case(transcript):
+    """Whisper writes "Legacy family life". These captions keep their casing, so the two names
+    that are always allowed on screen get their capitals back."""
+    ws = [w for sg in transcript for w in sg['words']]
+    keys = [re.sub(r'[^a-z]', '', str(w['w']).lower()) for w in ws]
+    for brand in BRAND_CASE:
+        n = len(brand)
+        for i in range(len(ws) - n + 1):
+            if tuple(keys[i:i + n]) == brand:
+                for w in ws[i:i + n]:
+                    w['w'] = re.sub(r'[a-zA-Z]', lambda m: m.group(0).upper(), str(w['w']), count=1)
+    return transcript
+
+
+def process_titles(call, cid, d, video, tell):
+    """Captions and Title mode: the agent already cut this video. It comes back exactly as it went in -
+    same length, same picture, same sound - with title pills and word-by-word captions on top."""
+    vdur = media_duration(video)
+    if vdur < 5:
+        api('engineProblem', callId=cid, notifyAgent=True,
+            reason='Your video is only %s long - there is not enough there to caption. Upload the finished video you want titled.' % mmss(vdur))
+        return
+    if vdur > TITLES_MAX_SECONDS:
+        api('engineProblem', callId=cid, notifyAgent=True,
+            reason=('Your video is %s long. Captions + Title is for finished videos up to %d minutes - '
+                    'trim it down to the part you want to post and upload again.' % (mmss(vdur), TITLES_MAX_SECONDS // 60)))
+        return
+    if not has_stream(video, 'a'):
+        api('engineProblem', callId=cid, notifyAgent=True,
+            reason='Your video has no sound, so there is nothing to caption. Check the export kept the audio, then upload again.')
+        return
+    log.info('%s: captions-and-title mode, video %s', cid, mmss(vdur))
+    tell(22, 'Listening to your video')
+    tpath = os.path.join(d, 'video.json')
+    transcript = transcribe(video, tpath, 0.0, vdur)
+    words = [w for sg in transcript for w in sg['words']]
+    if len(words) < 8:
+        api('engineProblem', callId=cid, notifyAgent=True,
+            reason='We could not hear enough speech in your video to caption it. Check the sound is clear, then upload again.')
+        return
+
+    json.dump(brand_case(transcript), open(tpath, 'w'))
+
+    tell(45, 'Writing your titles')
+    agent_name = call.get('display_name', 'the agent')
+    cards, name, reds = title_plan(transcript, agent_name, vdur)   # a failure here fails the call: no
+    bleeps = redaction_spans(transcript, reds)                      # screen, no publish
+    log.info('%s: %d title(s): %s | %d compliance tone(s)', cid, len(cards),
+             ' / '.join(t for _, _, t in cards) or 'none', len(bleeps))
+
+    stamp = when_label(call)
+    try:
+        dest = drive_mkdir(call_folder_name(call), call['agent_folder_id'])
+        log.info('%s: delivering into subfolder "%s"', cid, call_folder_name(call))
+    except Exception as ex:
+        log.warning('%s: could not create call subfolder (%s); delivering to the main folder', cid, ex)
+        dest = call['agent_folder_id']
+
+    tell(65, 'Putting your titles and captions on')
+    out = os.path.join(d, 'out', 'titled.mp4')
+    res = render({'video': video, 'audio': video, 'offset': 0.0, 'transcript': tpath,
+                  'start': 0.0, 'end': vdur, 'hook': '', 'out': out, 'as_delivered': True,
+                  'cards': cards, 'bleep_spans': bleeps, 'style': call.get('style') or {}, 'captions': True})
+    tell(90, 'Uploading your video')
+    fname = (safe_name(name) + ' - ' + stamp) if name else ('Your video (captions + title) - ' + stamp)
+    drive_upload(res['out'], fname + '.mp4', dest, 'video/mp4')
+    api('engineDone', callId=cid, clipFileIds=[], clipCount=0, folderId=dest)
+    log.info('%s: titled video delivered (%.0fs, %d titles, %d tones%s)', cid, res['duration'],
+             res.get('titles', 0), res['bleeps'], ', HDR->709' if res.get('hdr') else '')
 
 
 # ---------------------------------------------------------------- redaction spans
@@ -1346,11 +1850,28 @@ def process(call):
         log.info('%s: downloading', cid)
         tell(6, 'Flying your files to the island')
         video = drive_download(call['video_id'], os.path.join(d, 'video.mp4'))
+        if not has_stream(video, 'v'):
+            log.info('%s: the video upload (%s) has no video in it', cid, call.get('video_name'))
+            api('engineProblem', callId=cid, notifyAgent=True,
+                reason='The file you put in the VIDEO RECORDING box%s is not a video we can open. '
+                       'Upload the video from your phone or screen recorder (.mp4 or .mov) and try again.'
+                       % (' (%s)' % call['video_name'] if call.get('video_name') else ''))
+            return
         mode = call.get('mode') or 'clips'
         if mode == 'camera':                     # talking to the audience: one file, nothing to sync
             process_camera(call, cid, d, video, tell)
             return
+        if mode == 'titles':                     # already cut: titles and captions on top, nothing else
+            process_titles(call, cid, d, video, tell)
+            return
         audio = drive_download(call['audio_id'], os.path.join(d, 'call.mp3'))
+        if not has_stream(audio, 'a'):
+            log.info('%s: the recording upload (%s) has no audio in it', cid, call.get('audio_name'))
+            api('engineProblem', callId=cid, notifyAgent=True,
+                reason='The file you put in the CALL RECORDING box%s is not a sound file, so there was no call to '
+                       'line up with your video. Upload the recording your dialer gave you (.wav or .mp3) and try again.'
+                       % (' (%s)' % call['audio_name'] if call.get('audio_name') else ''))
+            return
 
         log.info('%s: syncing', cid)
         tell(18, 'Lining the call audio up with your video')
