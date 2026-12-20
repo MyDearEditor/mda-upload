@@ -242,7 +242,25 @@
     drop.ondragleave = function () { drop.classList.remove('over'); };
     drop.ondrop = function (e) { e.preventDefault(); drop.classList.remove('over'); if (!uploading && e.dataTransfer.files[0]) setFile(kind, e.dataTransfer.files[0]); };
   });
+  // a file that plainly is not a recording (a .zip, a PDF, a screenshot) is turned away here, at the pick,
+  // instead of failing on the island ten minutes later. Anything that could be audio or video gets through.
+  var OK_EXT = { video: /\.(mp4|mov|m4v|webm|mkv|avi|3gp|mts)$/i,
+                 audio: /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|wma|amr|aif|aiff|caf|gsm|3gp|mp4|m4b|webm|weba|mov)$/i };
+  function wrongKind(kind, f) {
+    var t = String(f.type || '');
+    if (kind === 'video') return !(/^video\//.test(t) || OK_EXT.video.test(f.name));
+    return !(/^(audio|video)\//.test(t) || OK_EXT.audio.test(f.name));
+  }
+  var kindErr = false;
   function setFile(kind, f) {
+    if (f && wrongKind(kind, f)) {
+      $('file-' + kind).value = ''; kindErr = true;
+      $('upload-err').textContent = kind === 'video'
+        ? '"' + f.name + '" is not a video file. Drop in the video from your phone or screen recorder (.mp4 or .mov).'
+        : '"' + f.name + '" is not a call recording. Drop in the sound file your dialer gave you (.wav or .mp3).';
+      return;
+    }
+    if (f && kindErr) { kindErr = false; $('upload-err').textContent = ''; }
     files[kind] = f || null;
     $('name-' + kind).textContent = f ? f.name + ' · ' + fmtMB(f.size) : '';
     $('drop-' + kind).classList.toggle('has', !!f);
@@ -257,8 +275,9 @@
     document.body.removeChild(ta);
   }
   function curMode() { return (document.querySelector('input[name="mode"]:checked') || {}).value || 'clips'; }
+  function solo(m) { return m === 'camera' || m === 'titles'; }   // one video, no call recording to go with it
   function gateUpload() {
-    $('upload-btn').disabled = !(files.video && (files.audio || curMode() === 'camera'));
+    $('upload-btn').disabled = !(files.video && (files.audio || solo(curMode())));
   }
   function fmtMB(b) { return b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : Math.round(b / 1e6) + ' MB'; }
   var progress = { video: 0, audio: 0 };
@@ -283,14 +302,14 @@
   window.addEventListener('beforeunload', function (e) { if (uploading) { e.preventDefault(); e.returnValue = ''; } });
 
   $('upload-btn').onclick = function () {
-    if (uploading || !files.video || (!files.audio && curMode() !== 'camera')) return;
+    if (uploading || !files.video || (!files.audio && !solo(curMode()))) return;
     // same files as a recent upload? warn before burning another upload on it
     var vMB = Math.round(files.video.size / 1048576);
     var aMB = files.audio ? Math.round(files.audio.size / 1048576) : 0;
     var week = Date.now() - 7 * 86400000;
     var prior = (lastCalls || []).filter(function (c) {
       return new Date(c.uploaded_at).getTime() > week && vMB > 0 && Number(c.video_MB) === vMB &&
-             (curMode() === 'camera' ? Number(c.audio_MB) === 0 : Number(c.audio_MB) === aMB);
+             (solo(curMode()) ? Number(c.audio_MB) === 0 : Number(c.audio_MB) === aMB);
     })[0];
     if (prior) {
       $('dup-text').innerHTML = 'These look like the <b>same files</b> you uploaded ' + esc(fmtDate(prior.uploaded_at)) +
@@ -307,7 +326,7 @@
   $('dup-go').onclick = function () { $('dup-modal').classList.add('hidden'); beginUpload(); };
   $('dup-no').onclick = function () { $('dup-modal').classList.add('hidden'); };
   function beginUpload() {
-    if (uploading || !files.video || (!files.audio && curMode() !== 'camera')) return;
+    if (uploading || !files.video || (!files.audio && !solo(curMode()))) return;
     uploading = true; $('upload-btn').disabled = true; $('upload-err').textContent = '';
     progress.video = progress.audio = 0; lastMilestone = 0; $('total-fill').style.width = '0%'; $('total-pct').textContent = '0%'; $('total-wrap').classList.remove('hidden');
     var status = function (t) { $('upload-status').textContent = t.toUpperCase().replace(/\.\.\.|…/g, ''); $('upload-status').classList.toggle('loading', /ING/.test(t.toUpperCase()));
@@ -319,11 +338,13 @@
     var zoom = (mode === 'clips' || mode === 'camera') && $('zoom').checked; save('mda_zoom', zoom ? 1 : 0);
     var nm = (document.querySelector('input[name="nm"]:checked') || {}).value || 'bleep'; save('mda_namemode', nm);
     var cap = (document.querySelector('input[name="cap"]:checked') || {}).value || 'on'; save('mda_captions', cap);
+    if (cap === 'paper') cap = 'paper:' + paperSpec();        // Paper Collage carries its colours with it
+    if (cap === 'epic') cap = 'epic:' + epicSpec();           // Epic carries its accent colour
     islandUploading();                         // fly straight to the island; its bar carries the upload
     api({ action: 'startCall', note: $('note').value, mode: mode, zoom: zoom ? 1 : 0, name_mode: nm, captions: cap })
       .then(function (j) {
         callId = j.callId;
-        if (mode === 'camera' || !files.audio) return '';   // talking to the audience: there is no call recording
+        if (solo(mode) || !files.audio) return '';          // one video on its own: there is no call recording
         // the call recording goes FIRST: it is the small file, and whichever file waits its turn is the one
         // a phone can release mid-upload. Seconds of waiting instead of the length of a 900 MB video.
         status('Uploading call recording…'); return uploadOne('audio', files.audio, callId);
@@ -350,18 +371,80 @@
         $('upload-btn').disabled = false;
       });
   };
+  // ---------------------------------------------------------------- Paper Collage colours
+  // A preset name, or two colours of the agent's own: cardboard and accent. The engine works every
+  // other paper tone out from those two, so the little preview here only needs the same pair.
+  var PAPER = [['kraft', '#c7a277', '#006900'], ['midnight', '#1e2a44', '#f2b705'], ['blush', '#e7c3bc', '#a61e4d'], ['ocean', '#8fb8cc', '#e4572e'],
+               ['newsprint', '#d8d4c6', '#151515'], ['sunset', '#f2b880', '#6b2d8f'], ['forest', '#aebf9a', '#0e3b17'], ['royal', '#0443ab', '#fbc716']];
+  var paperPick = load('mda_paper') || 'kraft';
+  function paperPair() {
+    var p = PAPER.filter(function (x) { return x[0] === paperPick; })[0];
+    if (p) return [p[1], p[2]];
+    var m = /^(#[0-9a-f]{6}),(#[0-9a-f]{6})$/.exec(String(paperPick));
+    return m ? [m[1], m[2]] : [PAPER[0][1], PAPER[0][2]];
+  }
+  function paperSpec() { return /^[a-z]+$/.test(paperPick) || /^(#[0-9a-f]{6}),(#[0-9a-f]{6})$/.test(paperPick) ? paperPick : 'kraft'; }
+  function shade(hex, k) {                    // darker (k < 1) or lighter cardboard for the preview's pocket
+    var n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255, dark = (0.2126 * r + 0.7152 * g + 0.0722 * b) < 56;
+    var f = function (v) { return Math.max(0, Math.min(255, Math.round(dark ? v + (255 - v) * 0.22 : v * k))); };
+    return '#' + [f(r), f(g), f(b)].map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join('');
+  }
+  function drawPaper() {
+    var pr = paperPair(), pv = $('pp-preview');
+    pv.style.setProperty('--pp-base', pr[0]); pv.style.setProperty('--pp-accent', pr[1]); pv.style.setProperty('--pp-base-d', shade(pr[0], 0.78));
+    $('pp-base').value = pr[0]; $('pp-accent').value = pr[1];
+    document.querySelectorAll('.pp-sw').forEach(function (b) { b.classList.toggle('on', b.dataset.pal === paperPick); b.setAttribute('aria-checked', b.dataset.pal === paperPick ? 'true' : 'false'); });
+  }
+  function syncPaper() {
+    var look = curMode() === 'camera' ? (document.querySelector('input[name="cap"]:checked') || {}).value : '';
+    $('paper-pick').classList.toggle('hidden', look !== 'paper');
+    $('epic-pick').classList.toggle('hidden', look !== 'epic');
+    // the collage pins you in place and Epic never zooms on you, so there is no punch-in to choose
+    if (look === 'paper' || look === 'epic') $('zoom-switch').classList.add('hidden');
+  }
+  // ---------------------------------------------------------------- Epic accent colour
+  // A preset name or one colour of the agent's own; white is always the other colour.
+  var EPIC = [['red', '#d21c24'], ['orange', '#e8641b'], ['steel', '#6c9bc4'], ['gold', '#d9a441'], ['white', '#ffffff']];
+  var epicPick = load('mda_epic') || 'red';
+  function epicHex() {
+    var p = EPIC.filter(function (x) { return x[0] === epicPick; })[0];
+    return p ? p[1] : (/^#[0-9a-f]{6}$/.test(String(epicPick)) ? epicPick : EPIC[0][1]);
+  }
+  function epicSpec() { return /^[a-z]+$/.test(epicPick) || /^#[0-9a-f]{6}$/.test(epicPick) ? epicPick : 'red'; }
+  function drawEpic() {
+    $('ep-preview').style.setProperty('--ep-accent', epicHex()); $('ep-accent').value = epicHex();
+    document.querySelectorAll('.ep-sw').forEach(function (b) { b.classList.toggle('on', b.dataset.pal === epicPick); b.setAttribute('aria-checked', b.dataset.pal === epicPick ? 'true' : 'false'); });
+  }
+  (function () {
+    $('ep-swatches').innerHTML = EPIC.map(function (p) {
+      return '<button type="button" class="ep-sw" role="radio" data-pal="' + p[0] + '" style="--sw-base:' + p[1] + '" title="' + p[0] + '"><span>' + p[0].toUpperCase() + '</span></button>';
+    }).join('');
+    document.querySelectorAll('.ep-sw').forEach(function (b) { b.onclick = function () { epicPick = b.dataset.pal; save('mda_epic', epicPick); drawEpic(); }; });
+    $('ep-accent').oninput = function () { epicPick = $('ep-accent').value.toLowerCase(); save('mda_epic', epicPick); drawEpic(); };
+    drawEpic();
+  })();
+  (function () {
+    $('pp-swatches').innerHTML = PAPER.map(function (p) {
+      return '<button type="button" class="pp-sw" role="radio" data-pal="' + p[0] + '" style="--sw-base:' + p[1] + ';--sw-accent:' + p[2] + '" title="' + p[0] + '"><span>' + p[0].toUpperCase() + '</span></button>';
+    }).join('');
+    document.querySelectorAll('.pp-sw').forEach(function (b) { b.onclick = function () { paperPick = b.dataset.pal; save('mda_paper', paperPick); drawPaper(); }; });
+    ['pp-base', 'pp-accent'].forEach(function (id) { $(id).oninput = function () {
+      paperPick = $('pp-base').value.toLowerCase() + ',' + $('pp-accent').value.toLowerCase(); save('mda_paper', paperPick); drawPaper(); }; });
+    drawPaper();
+  })();
+
   // each mode shows only the choices that mean something in it
   var ZOOM_COPY_CALL = document.querySelector('.zoom-copy') ? document.querySelector('.zoom-copy').innerHTML : '';
   var ZOOM_COPY_CAM = 'The frame swaps to a subtle punch-in at every cut, so your jump cuts read as a choice — not a glitch.';
   function syncZoomVisible() {
     var m = curMode();
-    $('zoom-switch').classList.toggle('hidden', m === 'sync');
+    $('zoom-switch').classList.toggle('hidden', m === 'sync' || m === 'titles');   // an already-cut video is never zoomed
     $('nm-block').classList.toggle('hidden', m !== 'clips');
-    $('cap-block').classList.toggle('hidden', m !== 'camera');
-    $('drop-audio').classList.toggle('hidden', m === 'camera');
+    $('cap-block').classList.toggle('hidden', m !== 'camera'); syncPaper();
+    $('drop-audio').classList.toggle('hidden', solo(m));
     var zc = document.querySelector('.zoom-copy');
     if (zc && ZOOM_COPY_CALL) zc.innerHTML = m === 'camera' ? ZOOM_COPY_CAM : ZOOM_COPY_CALL;
-    if (m === 'camera' && files.audio) {       // a call recording picked earlier has no place here
+    if (solo(m) && files.audio) {              // a call recording picked earlier has no place here
       setFile('audio', null); setBar('audio', 0, 0); $('drop-audio').classList.remove('done'); $('file-audio').value = '';
     }
     gateUpload();
@@ -372,15 +455,15 @@
     var n = load('mda_namemode'); var nr = n && document.querySelector('input[name="nm"][value="' + n + '"]'); if (nr) nr.checked = true;
     var cp = load('mda_captions'); var cr = cp && document.querySelector('input[name="cap"][value="' + cp + '"]'); if (cr) cr.checked = true;
     $('upload-btn').innerHTML = '<span class="arr">▶</span> ' + (curMode() === 'sync' ? 'UPLOAD + SYNC ONLY'
-      : curMode() === 'camera' ? 'UPLOAD MY VIDEO' : 'UPLOAD BOTH FILES') + ' <span class="arr">◀</span>';
+      : solo(curMode()) ? 'UPLOAD MY VIDEO' : 'UPLOAD BOTH FILES') + ' <span class="arr">◀</span>';
     syncZoomVisible();
   })();
   document.querySelectorAll('input[name="nm"]').forEach(function (r) { r.onchange = function () { save('mda_namemode', r.value); }; });
-  document.querySelectorAll('input[name="cap"]').forEach(function (r) { r.onchange = function () { save('mda_captions', r.value); }; });
+  document.querySelectorAll('input[name="cap"]').forEach(function (r) { r.onchange = function () { save('mda_captions', r.value); syncZoomVisible(); }; });
   $('zoom').onchange = function () { save('mda_zoom', this.checked ? 1 : 0); };
   document.querySelectorAll('input[name="mode"]').forEach(function (r) { r.onchange = function () {
     $('upload-btn').innerHTML = '<span class="arr">▶</span> ' + (r.value === 'sync' ? 'UPLOAD + SYNC ONLY'
-      : r.value === 'camera' ? 'UPLOAD MY VIDEO' : 'UPLOAD BOTH FILES') + ' <span class="arr">◀</span>';
+      : solo(r.value) ? 'UPLOAD MY VIDEO' : 'UPLOAD BOTH FILES') + ' <span class="arr">◀</span>';
     syncZoomVisible();
   }; });
   $('upload-again').onclick = function () {
@@ -600,10 +683,11 @@
         var title = c.note ? esc(c.note) : 'Untitled call';
         var names = [];
         try { names = JSON.parse(c.clip_names || '[]') || []; } catch (e) { names = []; }
-        var canEdit = c.status === 'Ready' && c.mode !== 'sync' && c.mode !== 'camera' && !c.raw_gone;
+        var canEdit = c.status === 'Ready' && c.mode !== 'sync' && !solo(c.mode) && !c.raw_gone;
         var body = '';
         if (c.mode === 'sync') body += '<div class="m">Synced full video — no clips were cut for this one.</div>';
         if (c.mode === 'camera') body += '<div class="m">Talking-to-camera video — retakes and dead air cut, your last take kept.</div>';
+        else if (c.mode === 'titles') body += '<div class="m">Captions + Title — your video exactly as you sent it, with title pills and word-by-word captions on top.</div>';
         else if (names.length) body += '<div class="m">' + names.length + ' clip' + (names.length === 1 ? '' : 's') + ' delivered:</div><ul class="clips">' + names.map(function (n, idx) {
           return '<li>🎬 ' + esc(n) +
             (canEdit ? ' <button class="btn tiny fixw" type="button" data-cid="' + esc(c.call_id) + '" data-clip="' + (idx + 1) + '">✏ FIX A WORD</button>' : '') + '</li>';
@@ -618,6 +702,7 @@
             '<span class="arrow">▶</span>' +
             '<span class="call-title">' + title + (c.mode === 'sync' ? ' <span class="tag">SYNC ONLY</span>'
               : c.mode === 'camera' ? ' <span class="tag">TO CAMERA</span>'
+              : c.mode === 'titles' ? ' <span class="tag">CAPTIONS + TITLE</span>'
               : c.mode === 'section' ? ' <span class="tag">ONE SECTION</span>' : '') + '<small>' + esc(fmtDate(c.uploaded_at)) +
             (c.status === 'Editing' && c.progress ? ' · ⚙ ' + esc(String(c.progress).split('|')[1] || 'editing') + ' — ' + esc(String(c.progress).split('|')[0] || '0') + '%' : '') + '</small></span>' +
             '<span class="pill ' + esc(c.status) + '">' + (c.job && c.status !== 'Ready' ? 'Re-editing' : esc(c.status)) + (c.status === 'Ready' && c.clips ? ' · ' + c.clips + ' clips' : '') + '</span>' +
@@ -688,7 +773,7 @@
         try { posted = JSON.parse(c.clip_posted || '[]') || []; } catch (e) { posted = []; }
         if (!ids.length) return;
         capStore[c.call_id] = igs;
-        var canEdit = c.status === 'Ready' && c.mode !== 'sync' && c.mode !== 'camera' && !c.raw_gone;
+        var canEdit = c.status === 'Ready' && c.mode !== 'sync' && !solo(c.mode) && !c.raw_gone;
         var tiles = ids.map(function (id, i) {
           var nm = String(names[i] || 'Clip ' + (i + 1)).split(' - 20')[0];
           return '<div class="cliptile" data-id="' + esc(id) + '">' +

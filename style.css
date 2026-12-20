@@ -321,6 +321,39 @@ body.on-island .steps { display: none; }
 /* client-name choice on the upload page */
 .nm-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .nm-row .mode-opt { margin: 0; }
+.gfx-opt { margin-bottom: 10px; }
+/* Paper Collage colour picker: a tiny mock of the reel in the chosen colours, preset swatches, two custom colours */
+#paper-pick { margin: 0 0 12px; }
+.pp-wrap { display: flex; gap: 14px; align-items: stretch; padding: 12px; border: 3px solid var(--panel-lite); border-radius: var(--radius); background: var(--panel-deep); }
+.pp-preview { position: relative; flex: none; width: 108px; height: 192px; border-radius: 8px; overflow: hidden; background: var(--pp-base, #c7a277); box-shadow: 0 0 0 2px rgba(255,255,255,.35); }
+.pp-sheet { position: absolute; left: 9px; right: 9px; top: 16px; height: 70px; background: #efe6d2; transform: rotate(-1.5deg); box-shadow: 0 2px 3px rgba(0,0,0,.3); display: flex; gap: 3px; align-items: center; justify-content: center; }
+.pp-sheet i { width: 17px; height: 22px; background: var(--pp-accent, #006900); transform: rotate(-4deg); }
+.pp-sheet i:nth-child(2) { background: #f6f2e8; box-shadow: inset 0 0 0 2px var(--pp-accent, #006900); transform: rotate(3deg); }
+.pp-head { position: absolute; left: 50%; top: 98px; width: 38px; height: 46px; margin-left: -19px; border-radius: 48% 48% 44% 44%; background: #d9b99a; box-shadow: 0 0 0 4px var(--pp-accent, #006900), 2px 5px 4px 3px rgba(0,0,0,.25); }
+.pp-pocket { position: absolute; left: -6px; right: -6px; top: 140px; bottom: 0; background: var(--pp-base-d, #a87c4b); border-top: 3px solid var(--pp-accent, #006900); border-radius: 46% 54% 0 0 / 12px 10px 0 0; }
+.pp-cap { position: absolute; left: 50%; top: 151px; transform: translateX(-50%) rotate(-2deg); background: #f6f2e8; color: #2a2c29; font: 700 9px/1 var(--font-body); padding: 4px 7px; white-space: nowrap; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.pp-bottom { position: absolute; left: 0; right: 0; bottom: 0; height: 20px; background: #232b2b; }
+.pp-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; justify-content: space-between; }
+.pp-swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.pp-sw { position: relative; height: 44px; border: 3px solid var(--panel-lite); border-radius: 8px; cursor: pointer; padding: 0; overflow: hidden; background: var(--sw-base); }
+.pp-sw::after { content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: 38%; background: var(--sw-accent); clip-path: polygon(22% 0, 100% 0, 100% 100%, 0 100%); }
+.pp-sw span { position: absolute; left: 5px; bottom: 3px; font-family: var(--font-pixel); font-size: 6px; color: #fff; text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; z-index: 1; }
+.pp-sw.on { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); }
+.pp-custom { display: flex; gap: 14px; flex-wrap: wrap; }
+.pp-custom label { display: flex; align-items: center; gap: 8px; margin: 0; font-family: var(--font-pixel); font-size: 8px; color: var(--text); }
+.pp-custom input[type=color] { width: 46px; height: 32px; padding: 0; border: 3px solid var(--panel-lite); border-radius: 6px; background: none; cursor: pointer; }
+@media (max-width: 600px) { .pp-swatches { grid-template-columns: repeat(2, 1fr); } }
+/* Epic: accent picker */
+.ep-preview { position: relative; flex: none; width: 108px; height: 192px; border-radius: 8px; overflow: hidden; background: #000; box-shadow: 0 0 0 2px rgba(255,255,255,.35); text-align: center; }
+.ep-sq { position: absolute; left: 2px; right: 2px; top: 43px; height: 104px; border-radius: 7px; background: radial-gradient(circle at 50% 42%, #cdb39a 0 17px, transparent 18px), radial-gradient(ellipse at 50% 108%, #d8d2c4 0 44px, transparent 45px), linear-gradient(#6b6257, #3d3833); }
+.ep-n { position: absolute; left: 0; right: 0; top: 35px; font: 700 5px/1 var(--font-body); letter-spacing: .2px; color: #fff; }
+.ep-s { position: absolute; left: -40px; right: -40px; top: 41px; font: 700 21px/1 Didot, 'Bodoni MT', 'Playfair Display', Georgia, serif; color: var(--ep-accent, #d21c24); transform: scaleX(.6); white-space: nowrap; text-shadow: 0 0 4px rgba(0,0,0,.6); }
+.ep-c { position: absolute; left: 0; right: 0; top: 128px; font: italic 13px/1 'Snell Roundhand', 'Apple Chancery', cursive; color: #fff; text-shadow: 0 0 4px rgba(0,0,0,.7); }
+.ep-swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.ep-sw { position: relative; height: 44px; border: 3px solid var(--panel-lite); border-radius: 8px; cursor: pointer; padding: 0; overflow: hidden; background: var(--sw-base); }
+.ep-sw span { position: absolute; left: 5px; bottom: 3px; font-family: var(--font-pixel); font-size: 6px; color: #fff; text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; }
+.ep-sw.on { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); }
+@media (max-width: 600px) { .ep-swatches { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 600px) { .nm-row { grid-template-columns: 1fr; } }
 #nm-block.hidden { display: none; }
 /* camera mode: the call-recording box leaves and the video box takes the full row */
@@ -778,7 +811,7 @@ body.on-island .team-board { display: none; }
   background-size: 54px 54px, 37px 37px; background-position: 12px 8px, 30px 24px; opacity: .55; animation: holoSparkle 2.4s steps(2) infinite; }
 .mode-opt.holo input { position: absolute; left: 16px; top: 18px; z-index: 2; accent-color: #fff; }
 .mode-opt.holo b { color: #fff; font-size: 11px; text-shadow: 0 0 6px rgba(120,200,255,.9), 0 2px 0 #0a2f9c; letter-spacing: 1px; }
-.mode-opt.holo b .beta { font-style: normal; font-size: 7px; padding: 2px 5px; margin: 0 2px; background: #ffcc1a; color: #0a2f9c; border-radius: 4px; vertical-align: middle; text-shadow: none; }
+.mode-opt b .beta { font-style: normal; font-size: 7px; padding: 2px 5px; margin: 0 2px; background: #ffcc1a; color: #0a2f9c; border-radius: 4px; vertical-align: middle; text-shadow: none; }
 .mode-opt.holo small { color: #eaf6ff; text-shadow: 0 1px 0 rgba(0,0,0,.35); }
 .mode-opt.holo:has(input:checked) { border-color: #fff; box-shadow: 0 0 0 2px #ffcc1a, 0 0 30px rgba(120,200,255,.9), inset 0 0 0 1px rgba(255,255,255,.5); }
 .mode-opt.holo:has(input:checked) b { color: #fff; }

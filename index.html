@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Pixelify+Sans:wght@500;700&family=Poppins:wght@700&family=Montserrat:wght@800&family=Bebas+Neue&family=Anton&family=Oswald:wght@700&family=Bangers&family=Luckiest+Guy&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="theme.css?v=3">
-<link rel="stylesheet" href="style.css?v=29">
+<link rel="stylesheet" href="style.css?v=30">
 <link rel="stylesheet" href="scene.css">
 </head>
 <body>
@@ -152,6 +152,7 @@
         <label class="mode-opt holo"><input type="radio" name="mode" value="clips" checked><span class="holo-face"><span class="holo-shine"></span><b>✦ NEW SUPER EDITOR LOGIC <i class="beta">BETA</i> ✦</b><small>Knows the script. We find where you are in the call — Discovery, The Close, Confirm Affordability — cut the Reels around those moments, label them on screen live-call style, and you still get the whole video with the clean call audio.</small></span></label>
         <label class="mode-opt"><input type="radio" name="mode" value="sync"><span><b>SYNCED FULL VIDEO ONLY</b><small>No clips. Just your video with the call audio synced, ready to edit yourself.</small></span></label>
         <label class="mode-opt"><input type="radio" name="mode" value="camera"><span><b>SPEAKING TO YOUR AUDIENCE</b><small>No client — just you talking to the camera. We cut the retakes, flubs and dead air; your last take always wins.</small></span></label>
+        <label class="mode-opt"><input type="radio" name="mode" value="titles"><span><b>CAPTIONS + TITLE <i class="beta">NEW</i></b><small>Already cut your video? Upload it as it is. We add title pills that teach the lesson on mute and word-by-word captions — nothing gets cut, zoomed or changed.</small></span></label>
       </div>
       <label class="note-label">CALL NAME <small>(optional — becomes this call's folder name in your Drive)</small><input id="note" maxlength="200" placeholder="e.g. Facebook lead, closed on the 2nd call"></label>
       <label class="zoom-pad" id="zoom-switch">
@@ -168,7 +169,46 @@
         <small class="zoom-copy">The camera pushes in while <b>you</b> talk and pulls back out for the client. It keeps people watching longer.<br><span class="zoom-tip">⚠ WEAR HEADPHONES — so the client isn't coming out of your phone speaker.</span></small>
       </label>
       <div id="cap-block" class="hidden">
-        <label>CAPTIONS ON YOUR VIDEO <small>(burned on in your My Style look)</small></label>
+        <label>WHAT GOES ON YOUR VIDEO</label>
+        <label class="mode-opt gfx-opt"><input type="radio" name="cap" value="gfx"><span><b>✨ GRAPHICS BOX <i class="beta">NEW</i></b><small>Animated boxes above your head spell out your point as you say it — checklists that tick, big headline words, your comment keyword. No captions burned in, so there's room for your own. Leave clear space above your head when you film.</small></span></label>
+        <label class="mode-opt gfx-opt"><input type="radio" name="cap" value="paper"><span><b>✂️ PAPER COLLAGE <i class="beta">NEW</i></b><small>You become a cut-out sticker on cardboard. A torn-paper collage above your head acts out what you say, with handwritten captions, taped notes and paper sounds. Pick your colours below. Face the camera so we can cut you out.</small></span></label>
+        <div id="paper-pick" class="hidden">
+          <label>PAPER COLOURS <small>(match the look of your page)</small></label>
+          <div class="pp-wrap">
+            <div class="pp-preview" id="pp-preview" aria-hidden="true">
+              <div class="pp-sheet"><i></i><i></i><i></i></div>
+              <div class="pp-head"></div>
+              <div class="pp-pocket"></div>
+              <div class="pp-cap">your words</div>
+              <div class="pp-bottom"></div>
+            </div>
+            <div class="pp-side">
+              <div class="pp-swatches" id="pp-swatches" role="radiogroup" aria-label="Paper colours"></div>
+              <div class="pp-custom">
+                <label>CARDBOARD <input type="color" id="pp-base" value="#c7a277"></label>
+                <label>ACCENT <input type="color" id="pp-accent" value="#006900"></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <label class="mode-opt gfx-opt"><input type="radio" name="cap" value="epic"><span><b>🎬 EPIC <i class="beta">NEW</i></b><small>The cinematic one. You sit in a rounded frame on black, your own words become big magazine-style titles, and the picture cuts away to film footage that shows what you're saying, then closes on your name. Made for a slow music track — add it in Instagram. Pick your accent colour below.</small></span></label>
+        <div id="epic-pick" class="hidden">
+          <label>ACCENT COLOUR <small>(the one colour beside white)</small></label>
+          <div class="pp-wrap">
+            <div class="ep-preview" id="ep-preview" aria-hidden="true">
+              <div class="ep-sq"></div>
+              <div class="ep-n">THIS IS</div>
+              <div class="ep-s">THE HARD WAY</div>
+              <div class="ep-c">like I did</div>
+            </div>
+            <div class="pp-side">
+              <div class="ep-swatches" id="ep-swatches" role="radiogroup" aria-label="Accent colour"></div>
+              <div class="pp-custom">
+                <label>YOUR OWN <input type="color" id="ep-accent" value="#d21c24"></label>
+              </div>
+            </div>
+          </div>
+        </div>
         <div class="nm-row">
           <label class="mode-opt"><input type="radio" name="cap" value="on" checked><span><b>💬 CAPTIONS ON</b><small>Word-by-word captions in your saved style — ready to post.</small></span></label>
           <label class="mode-opt"><input type="radio" name="cap" value="off"><span><b>🎞 CAPTIONS OFF</b><small>Clean cut only — you add captions yourself later.</small></span></label>
@@ -509,6 +549,6 @@ window.mdaMaint = function () {
 };
 window.mdaMaint();
 </script>
-<script src="app.js?v=26"></script>
+<script src="app.js?v=27"></script>
 </body>
 </html>
